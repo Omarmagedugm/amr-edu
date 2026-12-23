@@ -1,0 +1,21 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function uploader() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && (request.auth.token.email.lower() == 'omarmagedugm@gmail.com'
+          || ('mediaAdmin' in request.auth.token && request.auth.token.mediaAdmin == true));
+    }
+    match /images/{file} {
+      allow get: if true;
+      allow create: if uploader() && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if uploader();
+    }
+    match /videos/{file} {
+      allow get, delete: if uploader();
+      allow create: if uploader() && request.resource.size <= 1024 * 1024 * 1024
+        && request.resource.contentType.matches('video/(mp4|webm)');
+    }
+  }
+}

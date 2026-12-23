@@ -1,3 +1,4 @@
+import { getStorage, ref, uploadBytesResumable, getDownloadURL } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-storage.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
 import {
   getAuth,
@@ -21,6 +22,7 @@ import {
   where,
   limit,
   serverTimestamp,
+  runTransaction,
   writeBatch,
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
 
@@ -38,6 +40,7 @@ const OperationType = Object.freeze({
 let app = null;
 let auth = null;
 let db = null;
+let storage;
 let googleProvider = null;
 let currentUser = null;
 let currentProfile = null;
@@ -243,9 +246,14 @@ async function loadRoleData() {
   const uid = currentUser.uid;
   const out = { enrollments: [], results: [], users: [], support: [], join: [] };
   try {
+    const requests = collection(db,'requests');
+    const pending = await getDocs(isAdminUser ? requests : query(requests,where('studentId','==',uid)));
+    out.requests = pending.docs.map(d=>({id:d.id,...d.data()}));
+  } catch { out.requestsUnavailable=true; out.requests=[]; }
+  try {
     const enQ = isAdminUser
-      ? query(collection(db, 'enrollments'), limit(100))
-      : query(collection(db, 'enrollments'), where('studentId', '==', uid), limit(100));
+      ? collection(db, 'enrollments')
+      : query(collection(db, 'enrollments'), where('studentId', '==', uid));
     const enSnap = await getDocs(enQ);
     out.enrollments = enSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   } catch (error) {
@@ -313,140 +321,10 @@ async function saveSiteConfig(site) {
   }
 }
 
-async function seedInitialData(localDb) {
-  if (!db || !currentUser || !isAdminUser) {
-    throw new Error('Admin login required');
-  }
-  const teacherIdMap = new Map();
-  const courseIdMap = new Map();
-
-  // Stage 1: Independent parent collections (teachers, subjects, site/config)
-  // Firestore exists() checks see pre-batch state, so parents must commit before children.
-  const batch1 = writeBatch(db);
-  for (const t of (localDb.teachers || []).slice(0, 20)) {
-    const tid = safeId(`t_${t.id}`, 't');
-    teacherIdMap.set(String(t.id), tid);
-    batch1.set(doc(db, 'teachers', tid), {
-      name: str(t.name, 120),
-      subject: str(t.subject, 100),
-      grades: Array.isArray(t.grades) ? t.grades.slice(0, 10).map((g) => str(g, 60)) : [],
-      tracks: Array.isArray(t.tracks) ? t.tracks.slice(0, 10).map((g) => str(g, 60)) : [],
-      bio: str(t.bio || '', 1000),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  for (const s of (localDb.subjects || []).slice(0, 30)) {
-    const sid = safeId(`s_${s.id}`, 's');
-    batch1.set(doc(db, 'subjects', sid), {
-      name: str(s.name, 100),
-      grade: str(s.grade, 80),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  batch1.set(doc(db, 'site', 'config'), cleanSitePayload(localDb.site || {}, currentUser.uid));
-
-  try {
-    await batch1.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'seed_batch_parents');
-  }
-
-  // Stage 2: Children of teachers (private info & courses)
-  const batch2 = writeBatch(db);
-  let hasBatch2 = false;
-  for (const t of (localDb.teachers || []).slice(0, 20)) {
-    const tid = teacherIdMap.get(String(t.id));
-    if (tid && t.phone) {
-      hasBatch2 = true;
-      batch2.set(doc(db, 'teachers', tid, 'private', 'info'), {
-        phone: str(t.phone, 40),
-        email: '',
-        updatedAt: serverTimestamp(),
-      });
-    }
-  }
-
-  for (const c of (localDb.courses || []).slice(0, 30)) {
-    const cid = safeId(`c_${c.id}`, 'c');
-    const tid = teacherIdMap.get(String(c.teacherId));
-    if (!tid) continue;
-    courseIdMap.set(String(c.id), cid);
-    hasBatch2 = true;
-    batch2.set(doc(db, 'courses', cid), {
-      teacherId: tid,
-      subject: str(c.subject, 100),
-      grade: str(c.grade, 80),
-      price: Number(c.price) || 0,
-      pkg: str(c.pkg, 100),
-      mandatory: Boolean(c.mandatory),
-      title: str(c.title, 160),
-      desc: str(c.desc || '', 2000),
-      start: str(c.start || '', 80),
-      end: str(c.end || '', 80),
-      lessons: Array.isArray(c.lessons) ? c.lessons.slice(0, 50) : [],
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  if (hasBatch2) {
-    try {
-      await batch2.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'seed_batch_courses');
-    }
-  }
-
-  // Stage 3: Children of courses (sessions & forum)
-  const batch3 = writeBatch(db);
-  let hasBatch3 = false;
-  for (const ses of (localDb.sessions || []).slice(0, 20)) {
-    const cid = courseIdMap.get(String(ses.courseId));
-    if (!cid) continue;
-    hasBatch3 = true;
-    const id = safeId(`ses_${ses.id}`, 'ses');
-    batch3.set(doc(db, 'sessions', id), {
-      courseId: cid,
-      title: str(ses.title, 160),
-      when: str(ses.when, 120),
-      createdAt: serverTimestamp(),
-    });
-  }
-
-  for (const f of (localDb.forum || []).slice(0, 20)) {
-    const cid = courseIdMap.get(String(f.courseId));
-    if (!cid) continue;
-    hasBatch3 = true;
-    const id = safeId(`f_${f.id}`, 'f');
-    batch3.set(doc(db, 'forum', id), {
-      courseId: cid,
-      authorUid: currentUser.uid,
-      author: str(f.author, 120),
-      text: str(f.text, 2000),
-      reply: str(f.reply || '', 2000),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  if (hasBatch3) {
-    try {
-      await batch3.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'seed_batch_children');
-    }
-  }
-  return true;
-}
-
 async function enrollInCourse(courseId, studentName) {
   if (!db || !currentUser) throw new Error('Sign in required');
   const cid = safeId(courseId, 'c');
-  const docId = safeId(`${currentUser.uid}_${cid}`, 'en');
+  const docId = currentUser.uid + "_" + cid;
   const payload = {
     studentId: currentUser.uid,
     courseId: cid,
@@ -576,6 +454,65 @@ async function submitJoin(payload) {
   }
 }
 
+// The public course document contains only lesson names and IDs.
+async function uploadMedia(file, kind, progress) {
+  if (!isAdminUser) throw new Error('Admin required');
+  const target = ref(storage, kind + '/' + crypto.randomUUID());
+  const task = uploadBytesResumable(target, file, { contentType: file.type });
+  await new Promise((resolve, reject) => task.on('state_changed',
+    s => progress?.(Math.round(100 * s.bytesTransferred / s.totalBytes)), reject, resolve));
+  return getDownloadURL(target);
+}
+
+async function saveLesson(courseId, title, source, lessonId) {
+  if (!isAdminUser) throw new Error('Admin required');
+  const parent = doc(db, 'courses', String(courseId));
+  const id = lessonId || crypto.randomUUID();
+  await runTransaction(db, async tx => {
+    const snap = await tx.get(parent);
+    const lessons = [...snap.data().lessons];
+    const i = lessons.findIndex(l => String(l.id) === id);
+    if (i < 0 && (lessonId || lessons.length >= 50)) throw new Error('Lesson unavailable');
+    lessons[i < 0 ? lessons.length : i] = { id, title, parts: ['شرح'], video: true };
+    tx.set(doc(parent, 'media', id), source);
+    tx.update(parent, { lessons, updatedAt: serverTimestamp() });
+  });
+}
+async function readLesson(cid, id) {
+  if (!currentUser) throw new Error('Login required');
+  return (await getDocFromServer(doc(db,'courses',String(cid),'media',String(id)))).data();
+}
+async function saveCourseCover(cid, coverImage) {
+  if (!isAdminUser) throw new Error('Admin required');
+  await updateDoc(doc(db,'courses',String(cid)), { coverImage, updatedAt:serverTimestamp() });
+}
+async function requestEnrollment(courseId, contact, reference) {
+  if (!currentUser || !currentProfile) throw new Error('Login required');
+  const id = currentUser.uid + '_' + courseId;
+  const rec = { studentId:currentUser.uid, studentName:currentProfile.name, courseId, contact, reference, createdAt:serverTimestamp() };
+  await setDoc(doc(db,'requests',id),rec);
+  return {id,...rec};
+}
+async function reviewEnrollment(id, approve) {
+  if (!isAdminUser) throw new Error('Admin required');
+  const pending=doc(db,'requests',id);
+  await runTransaction(db,async tx=>{
+    const r=(await tx.get(pending)).data();
+    if (!r) throw new Error('Request unavailable');
+    const {studentId,studentName,courseId}=r;
+    if(approve) tx.set(doc(db,'enrollments',id),{studentId,studentName,courseId,createdAt:serverTimestamp()});
+    tx.delete(pending);
+  });
+}
+async function updateTeacherImages(id, images) {
+  if (!db || !isAdminUser) throw new Error('Admin required');
+  const changes = { updatedAt: serverTimestamp() };
+  for (const key of ['profileImage', 'coverImage']) {
+    if (typeof images[key] === 'string') changes[key] = images[key];
+  }
+  await updateDoc(doc(db, 'teachers', String(id)), changes);
+}
+
 async function createTeacher(data) {
   if (!db || !isAdminUser) throw new Error('Admin required');
   const id = `t_${Date.now()}`;
@@ -629,8 +566,8 @@ async function createCourse(data) {
       mandatory: Boolean(data.mandatory),
       title: str(data.title, 160),
       desc: str(data.desc || 'وصف الكورس', 2000),
-      start: str(data.start || '1 يناير 2027', 80),
-      end: str(data.end || '31 مارس 2027', 80),
+      start: str(data.start || '', 80),
+      end: str(data.end || '', 80),
       lessons: Array.isArray(data.lessons) ? data.lessons.slice(0, 50) : [],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -763,6 +700,7 @@ async function init() {
       return r.json();
     });
     app = initializeApp(cfg);
+    storage = getStorage(app);
     auth = getAuth(app);
     db = getFirestore(app, cfg.firestoreDatabaseId);
     googleProvider = new GoogleAuthProvider();
@@ -794,7 +732,7 @@ async function init() {
       loadPublicData,
       loadRoleData,
       saveSiteConfig,
-      seedInitialData,
+
       enrollInCourse,
       submitExamOrHw,
       postForumQuestion,
@@ -802,6 +740,8 @@ async function init() {
       submitSupport,
       submitJoin,
       createTeacher,
+      uploadMedia, saveLesson, readLesson, saveCourseCover, requestEnrollment, reviewEnrollment,
+      updateTeacherImages,
       createSubject,
       createCourse,
       updateCourseLessons,

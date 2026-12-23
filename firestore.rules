@@ -77,14 +77,21 @@ service cloud.firestore {
         && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid;
     }
 
+    function validTeacherImage(value, maxLength) {
+      return value is string && value.size() <= maxLength
+        && (value == '' || value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/gen-lang-client-0026252792[.]firebasestorage[.]app/o/images%2F.*'));
+    }
+
     function isValidTeacher(data) {
       return data.keys().hasAll(['name', 'subject', 'grades', 'tracks', 'bio', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'subject', 'grades', 'tracks', 'bio', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'subject', 'grades', 'tracks', 'bio', 'profileImage', 'coverImage', 'createdAt', 'updatedAt'])
         && isNonEmptyStr(data.name, 120)
         && isNonEmptyStr(data.subject, 100)
         && isStringList(data.grades, 10)
         && isStringList(data.tracks, 10)
         && isBoundedStr(data.bio, 1000)
+        && validTeacherImage(data.get('profileImage', ''), 50000)
+        && validTeacherImage(data.get('coverImage', ''), 150000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -108,7 +115,8 @@ service cloud.firestore {
 
     function isValidCourse(data) {
       return data.keys().hasAll(['teacherId', 'subject', 'grade', 'price', 'pkg', 'mandatory', 'title', 'desc', 'start', 'end', 'lessons', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['teacherId', 'subject', 'grade', 'price', 'pkg', 'mandatory', 'title', 'desc', 'start', 'end', 'lessons', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['coverImage', 'teacherId', 'subject', 'grade', 'price', 'pkg', 'mandatory', 'title', 'desc', 'start', 'end', 'lessons', 'createdAt', 'updatedAt'])
+        && validTeacherImage(data.get('coverImage', ''), 2048)
         && data.teacherId is string && isValidId(data.teacherId)
         && isNonEmptyStr(data.subject, 100)
         && isNonEmptyStr(data.grade, 80)
@@ -261,7 +269,7 @@ service cloud.firestore {
       allow update: if isValidId(teacherId) && isAdmin() && isValidTeacher(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subject', 'grades', 'tracks', 'bio', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subject', 'grades', 'tracks', 'bio', 'profileImage', 'coverImage', 'updatedAt']);
       allow delete: if isValidId(teacherId) && isAdmin();
 
       match /private/{infoId} {
@@ -291,6 +299,18 @@ service cloud.firestore {
     }
 
     // ===== Courses =====
+    match /courses/{courseId}/media/{lessonId} {
+      allow get: if isAdmin() || (isVerified()
+        && exists(/databases/$(database)/documents/courses/$(courseId))
+        && exists(/databases/$(database)/documents/enrollments/$(request.auth.uid + '_' + courseId)));
+      allow create, update: if isAdmin() && isValidId(lessonId)
+        && incoming().keys().hasOnly(['kind', 'value'])
+        && ((incoming().kind == 'youtube' && incoming().value.matches('[a-zA-Z0-9_-]{11}'))
+          || (incoming().kind == 'storage' && isBoundedStr(incoming().value, 2048)
+            && incoming().value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/gen-lang-client-0026252792[.]firebasestorage[.]app/o/videos%2F.*')));
+      allow delete: if isAdmin();
+    }
+
     match /courses/{courseId} {
       allow get: if isValidId(courseId);
       allow list: if true;
@@ -300,7 +320,7 @@ service cloud.firestore {
       allow update: if isValidId(courseId) && isAdmin() && isValidCourse(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['teacherId', 'subject', 'grade', 'price', 'pkg', 'mandatory', 'title', 'desc', 'start', 'end', 'lessons', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['coverImage', 'teacherId', 'subject', 'grade', 'price', 'pkg', 'mandatory', 'title', 'desc', 'start', 'end', 'lessons', 'updatedAt']);
       allow delete: if isValidId(courseId) && isAdmin();
     }
 
@@ -391,12 +411,29 @@ service cloud.firestore {
       allow delete: if isValidId(uid) && isAdmin();
     }
 
+    match /requests/{id} {
+      allow get, list: if isAdmin() || (isVerified() && existing().studentId == request.auth.uid);
+      allow create: if isVerified() && isValidId(id) && isValidId(incoming().courseId)
+        && incoming().keys().hasOnly(['courseId','studentId','studentName','contact','reference','createdAt'])
+        && incoming().studentId == request.auth.uid
+        && id == request.auth.uid + '_' + incoming().courseId
+        && isNonEmptyStr(incoming().studentName,120)
+        && isNonEmptyStr(incoming().contact,120)
+        && isBoundedStr(incoming().reference,80)
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/enrollments/$(id))
+        && get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.price > 0;
+      allow delete: if isAdmin();
+    }
+
     // ===== Enrollments =====
     match /enrollments/{enrollmentId} {
       allow get: if isValidId(enrollmentId) && isVerified() && (isAdmin() || existing().studentId == request.auth.uid);
       allow list: if isVerified() && (isAdmin() || existing().studentId == request.auth.uid);
       allow create: if isValidId(enrollmentId) && isVerified() && isValidEnrollment(incoming())
-        && (isAdmin() || incoming().studentId == request.auth.uid)
+        && enrollmentId == incoming().studentId + '_' + incoming().courseId
+        && (isAdmin() || (incoming().studentId == request.auth.uid
+          && get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.price == 0))
         && incoming().createdAt == request.time
         && exists(/databases/$(database)/documents/courses/$(incoming().courseId));
       allow update: if false;
