@@ -13,6 +13,8 @@ const ALLOWED_ASSETS = new Map([
   ['/index.html', 'index.html'],
   ['/styles.css', 'styles.css'],
   ['/app.js', 'app.js'],
+  ['/firebase-client.js', 'firebase-client.js'],
+  ['/firebase-applet-config.json', 'firebase-applet-config.json'],
 ]);
 
 app.get('/health', (_req, res) => {
@@ -27,7 +29,19 @@ app.use((req, res, next) => {
   if (asset) {
     return res.sendFile(path.join(__dirname, asset));
   }
-  if (req.path === '/' || !path.extname(req.path)) {
+  if (req.path === '/') {
+    return res.sendFile(path.join(__dirname, 'index.html'));
+  }
+  return next();
+});
+
+app.use(express.static(path.join(__dirname, 'public')));
+
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return next();
+  }
+  if (!path.extname(req.path)) {
     return res.sendFile(path.join(__dirname, 'index.html'));
   }
   return res.status(404).end();

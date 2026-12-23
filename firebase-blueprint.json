@@ -1,0 +1,234 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Trusted admin account marker document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "Global branding, logo, colors, announcement bar, hero, steps, home widgets, and header/footer menus.",
+      "type": "object",
+      "properties": {
+        "branding": { "type": "object", "description": "Platform name, tagline, meta description, logo URL/path, colors, toggles, and announcement bar." },
+        "hero": { "type": "object", "description": "Hero chip, headline lines, description, CTA target, art toggle, phone badge, floats, and stat labels." },
+        "steps": { "type": "array", "description": "Bounded list (max 12) of platform step objects." },
+        "widgets": { "type": "array", "description": "Bounded list (max 30) of ordered home page widget objects." },
+        "menus": { "type": "object", "description": "Header links, footer pages, footer social links, footer description, and copyright." },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["branding", "hero", "steps", "widgets", "menus", "updatedAt", "updatedBy"]
+    },
+    "Teacher": {
+      "title": "Teacher",
+      "description": "Public teacher profile without private contact PII.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "grades": { "type": "array", "description": "Bounded list (max 10) of grade strings." },
+        "tracks": { "type": "array", "description": "Bounded list (max 10) of track strings." },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "subject", "grades", "tracks", "bio", "createdAt", "updatedAt"]
+    },
+    "TeacherPrivate": {
+      "title": "TeacherPrivate",
+      "description": "Admin-only private contact details for a teacher.",
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["phone", "email", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Academic subject linked to a grade level.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "grade": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "grade", "createdAt", "updatedAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Course or package offered on the platform.",
+      "type": "object",
+      "properties": {
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "grade": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "price": { "type": "number" },
+        "pkg": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "mandatory": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "desc": { "type": "string", "maxLength": 2000 },
+        "start": { "type": "string", "maxLength": 80 },
+        "end": { "type": "string", "maxLength": 80 },
+        "lessons": { "type": "array", "description": "Bounded list (max 50) of lesson objects." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["teacherId", "subject", "grade", "price", "pkg", "mandatory", "title", "desc", "start", "end", "lessons", "createdAt", "updatedAt"]
+    },
+    "LiveSession": {
+      "title": "LiveSession",
+      "description": "Scheduled live review session for a course.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "when": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "title", "when", "createdAt"]
+    },
+    "ForumPost": {
+      "title": "ForumPost",
+      "description": "Course Q&A forum post with optional teacher/admin reply.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "author": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "reply": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "authorUid", "author", "text", "reply", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile (no email/phone PII).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "grade": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["student", "teacher", "admin"] },
+        "status": { "type": "string", "enum": ["مفعّل", "قيد المراجعة", "مرفوض"] },
+        "points": { "type": "number" },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "grade", "role", "status", "points", "photoURL", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Owner/Admin-only private PII for a user.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "phone", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII leaderboard score synced atomically with UserProfile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "grade": { "type": "string", "maxLength": 80 },
+        "points": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "grade", "points", "updatedAt"]
+    },
+    "Enrollment": {
+      "title": "Enrollment",
+      "description": "Links a student UID to an enrolled course.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "courseId", "studentName", "createdAt"]
+    },
+    "Result": {
+      "title": "Result",
+      "description": "Student exam score or homework submission.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["امتحان", "واجب"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "score": { "type": "number" },
+        "total": { "type": "number" },
+        "answer": { "type": "string", "maxLength": 3000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "studentName", "courseId", "type", "title", "total", "answer", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User support ticket stored with owner UID and contact info.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contact": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["اشتراك", "حساب", "كورس", "أخرى"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["مفتوحة", "مغلقة"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "contact", "category", "text", "status", "createdAt", "updatedAt"]
+    },
+    "JoinRequest": {
+      "title": "JoinRequest",
+      "description": "Application to join the teaching/support team.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "job": { "type": "string", "enum": ["مدرس", "مساعد مدرس", "دعم فني"] },
+        "status": { "type": "string", "enum": ["جديد", "مقبول", "مرفوض"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "phone", "job", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": { "schema": { "$ref": "#/entities/Admin" }, "description": "Admin UIDs." },
+    "/site/{docId}": { "schema": { "$ref": "#/entities/SiteConfig" }, "description": "Public site config at docId 'config'." },
+    "/teachers/{teacherId}": { "schema": { "$ref": "#/entities/Teacher" }, "description": "Public teacher profiles." },
+    "/teachers/{teacherId}/private/{infoId}": { "schema": { "$ref": "#/entities/TeacherPrivate" }, "description": "Admin-only teacher contact PII." },
+    "/subjects/{subjectId}": { "schema": { "$ref": "#/entities/Subject" }, "description": "Public subject catalog." },
+    "/courses/{courseId}": { "schema": { "$ref": "#/entities/Course" }, "description": "Public course catalog." },
+    "/sessions/{sessionId}": { "schema": { "$ref": "#/entities/LiveSession" }, "description": "Public scheduled live sessions." },
+    "/forum/{postId}": { "schema": { "$ref": "#/entities/ForumPost" }, "description": "Course forum questions and replies." },
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Owner/Admin user profile." },
+    "/users/{uid}/private/{infoId}": { "schema": { "$ref": "#/entities/UserPrivate" }, "description": "Owner/Admin private PII." },
+    "/leaderboard/{uid}": { "schema": { "$ref": "#/entities/LeaderboardEntry" }, "description": "Public non-PII leaderboard." },
+    "/enrollments/{enrollmentId}": { "schema": { "$ref": "#/entities/Enrollment" }, "description": "Student course enrollments." },
+    "/results/{resultId}": { "schema": { "$ref": "#/entities/Result" }, "description": "Exam scores and homework submissions." },
+    "/support/{ticketId}": { "schema": { "$ref": "#/entities/SupportTicket" }, "description": "Support tickets." },
+    "/join/{requestId}": { "schema": { "$ref": "#/entities/JoinRequest" }, "description": "Team join requests." }
+  }
+}
