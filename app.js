@@ -35,9 +35,9 @@ function defaultSite(){return {
     logoShape:"circle",
     footerUseLogo:true,
     footerEmoji:"📚",
-    primaryColor:"#0659c9",
-    accentColor:"#0a86ec",
-    greenColor:"#22c55e",
+    primaryColor:"#43269a",
+    accentColor:"#6741df",
+    greenColor:"#6035dc",
     showSupportBtn:true,
     supportBtnText:"تواصل مع الدعم",
     showDarkToggle:true,
@@ -50,12 +50,12 @@ function defaultSite(){return {
   },
   hero:{
     chip:"🎓 إعدادي وثانوي • شرح وواجبات وامتحانات",
-    titleBefore:"منصة",
-    titleHighlight:"فريم",
-    titleLine2:"مذاكرتك بقت أبسط",
-    titleLine3:"ونجاحك أقرب",
+    titleBefore:"مذاكرتك",
+    titleHighlight:"أسهل",
+    titleLine2:"ونجاحك أقرب",
+    titleLine3:"",
     desc:"كل اللي محتاجه في مكان واحد: مدرسين شاطرين، كورسات منظمة، ومتابعة خطوة بخطوة من موبايلك أو اللابتوب.",
-    ctaText:"ابدأ رحلتك 🚀",
+    ctaText:"ابدأ رحلتك",
     ctaTarget:"register",
     ctaUrl:"",
     showArt:true,
@@ -73,9 +73,9 @@ function defaultSite(){return {
   ],
   widgets:[
     {id:"hero",type:"hero",label:"البانر الرئيسي (الهيرو)",enabled:true,title:"",subtitle:""},
-    {id:"teachers",type:"teachers",label:"قسم المدرسين",enabled:true,title:"مدرسينا مش زي أي مدرسين 👨‍🏫",subtitle:"اختر الصف والشعبة وشوف المدرسين المناسبين ليك، كل مدرس له أسلوبه وطريقته في تبسيط المعلومة.",showFilters:true},
+    {id:"teachers",type:"teachers",label:"قسم المدرسين",enabled:true,title:"اختار مدرّسك",subtitle:"اختر الصف والشعبة وشوف المدرسين المناسبين ليك، كل مدرس له أسلوبه وطريقته في تبسيط المعلومة.",showFilters:true},
     {id:"steps",type:"steps",label:"خطوات العمل",enabled:true,title:"إزاي فريم بيشتغل؟ 🤔",subtitle:"خمس خطوات بسيطة من أول ما تسجل لحد ما تشوف ترتيبك بين زمايلك."},
-    {id:"subjects",type:"subjects",label:"المواد حسب الصف",enabled:true,title:"كورسات مختارة مخصوص ليك ✨",subtitle:"مواد صفك الدراسي وعدد المدرسين والكورسات المتاحة في كل مادة."},
+    {id:"subjects",type:"subjects",label:"المواد حسب الصف",enabled:true,title:"المواد الدراسية",subtitle:"مواد صفك الدراسي وعدد المدرسين والكورسات المتاحة في كل مادة."},
     {id:"courses",type:"courses",label:"قائمة الكورسات",enabled:true,title:"كورسات مختارة مخصوص ليك 🎬",subtitle:"محاضرات وباقات مقترحة ليك، شهرية وثلاثة شهور ومراجعات وتأسيس.",ctaText:"الكل",ctaTarget:"courses",ctaUrl:""},
     {id:"joinCta",type:"joinCta",label:"دعوة انضمام المدرسين",enabled:true,title:"إنت مدرس؟ انضم لفريق فريم 👩‍🏫",subtitle:"درّس مناهج الإعدادي والثانوي ووصل لآلاف الطلبة من مكانك.",ctaText:"ابدأ رحلتك الآن",ctaTarget:"join",ctaUrl:""}
   ],
@@ -190,16 +190,16 @@ function header(){const u=session,b=SITE().branding,ann=b.announcement||{},hLink
 const annBar=ann.enabled&&ann.text?`<div class="ann-bar" style="background:${safeHex(ann.bg,"#0b2547")};color:${safeHex(ann.color,"#ffffff")}"><span>${esc(ann.text)}</span>${ann.target==="url"&&safeUrl(ann.url)?` <a href="${esc(safeUrl(ann.url))}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">اعرف المزيد</a>`:ann.target&&ann.target!=="none"?` <a href="#" onclick="${ann.target==="support"?"supportModal()":`go('${esc(ann.target)}')`};return false" style="color:inherit;text-decoration:underline">اعرف المزيد</a>`:""}</div>`:"";
 return `${annBar}<header><div class="hbar"><a class="logo" href="#" onclick="go('home');return false">${renderLogoMark(false)}<span class="logo-text">${esc(b.name)}<small>${esc(b.tagline)}</small></span></a>
 ${b.showDarkToggle!==false?`<button class="icon-btn" title="الوضع الليلي" onclick="toggleDark()">${dark?"☀️":"🌙"}</button>`:""}
-${b.showSearchBtn!==false?`<button class="search-pill" onclick="searchModal()">🔍 ${esc(b.searchBtnText||"ابحث في الموقع")}</button>`:""}
-${hLinks.length?`<nav class="hnav">${hLinks.map(l=>navLinkHtml(l.label,l.target,l.url,"hnav-link")).join("")}</nav>`:""}
+${b.showSearchBtn!==false?`<button class="search-pill" aria-label="بحث" onclick="searchModal()">${esc(b.searchBtnText||"ابحث في الموقع")}</button>`:""}
+${hLinks.length?`<nav class="hnav">${hLinks.map(l=>navLinkHtml(l.label,l.target,l.url,"hnav-link")).join("")}</nav>`:`<nav class="hnav"><button onclick="go('home')">الرئيسية</button><button onclick="go('courses')">الكورسات</button><button onclick="go('join')">انضم كمدرس</button></nav>`}
 <div class="sp"></div>
 ${u?`<span class="hello">أهلًا، ${esc(u.name)} (${u.role==="admin"?"أدمن":u.role==="teacher"?"مدرس":"طالب"})</span>
 ${u.role==="admin"?`<button class="btn green sm" onclick="go('admin')">لوحة تحكم الأدمن</button>`:""}
 ${u.role==="teacher"?`<button class="btn green sm" onclick="go('teacherPanel')">لوحة تحكم المدرس</button>`:""}
 ${u.role==="student"?`<button class="btn green sm" onclick="go('student')">حسابي</button>`:""}
 <button class="btn darkb sm" onclick="logout()">خروج</button>`
-:`<button class="btn google-btn sm" onclick="googleSignIn()">دخول بجوجل</button><button class="btn darkb sm" onclick="go('login')">${esc(b.loginBtnText||"تسجيل الدخول")}</button><button class="btn green sm" onclick="go('register')">${esc(b.registerBtnText||"حساب جديد")}</button>
-${b.showDemoButtons!==false?`<button class="btn ghost sm" onclick="demoLogin('admin')">دخول أدمن تجريبي</button><button class="btn ghost sm" onclick="demoLogin('teacher')">دخول مدرس تجريبي</button>`:""}`}
+:`<button class="btn darkb sm" onclick="go('login')">${esc(b.loginBtnText||"تسجيل الدخول")}</button><button class="btn green sm" onclick="go('register')">${esc(b.registerBtnText||"حساب جديد")}</button>
+`}
 </div></header>`}
 function toggleDark(){dark=!dark;localStorage.setItem("frame_dark",dark?"1":"0");render()}
 async function googleSignIn(){
@@ -324,9 +324,9 @@ function renderWidget(w){
   if(w.type==="hero"){
     const fl=h.floats||["📚","✏️","💡","🎯"];
     return `<div class="hero ${h.showArt===false?"hero-no-art":""}"><div class="hero-text">${h.chip?`<span class="hero-chip">${esc(h.chip)}</span>`:""}<h1>${esc(h.titleBefore||"")} <span class="hl">${esc(h.titleHighlight||"")}</span>${h.titleLine2?`<br>${esc(h.titleLine2)}`:""}${h.titleLine3?`<br>${esc(h.titleLine3)}`:""}</h1>${h.desc?`<p>${esc(h.desc)}</p>`:""}
-    ${h.ctaText?navBtnHtml(h.ctaText,h.ctaTarget||"register",h.ctaUrl,"btn green big"):""}
+    ${h.ctaText?navBtnHtml(h.ctaText,h.ctaTarget||"register",h.ctaUrl,"btn green big"):""} <button class="btn ghost browse" onclick="go('courses')">تصفّح الكورسات ←</button>
     ${h.showStats!==false?`<div class="stats"><div class="stat"><b>${DB.teachers.length}</b>${esc(sl.teachers||"مدرس")}</div><div class="stat"><b>${DB.courses.length}</b>${esc(sl.courses||"كورس")}</div><div class="stat"><b>${DB.students.length}</b>${esc(sl.students||"طالب")}</div><div class="stat"><b>${DB.subjects.length}</b>${esc(sl.subjects||"مادة")}</div></div>`:""}</div>
-    ${h.showArt!==false?`<div class="hero-art" aria-hidden="true"><div class="phone"><div class="phone-top">${esc(b.name)}</div><div class="phone-play">▶</div><div class="phone-line w80"></div><div class="phone-line w60"></div><div class="phone-badge">${esc(h.phoneBadge||"🏆 +40 نقطة")}</div></div><div class="float f1">${esc(fl[0]||"📚")}</div><div class="float f2">${esc(fl[1]||"✏️")}</div><div class="float f3">${esc(fl[2]||"💡")}</div><div class="float f4">${esc(fl[3]||"🎯")}</div></div>`:""}</div>`;
+    ${h.showArt!==false?`<div class="hero-art" aria-hidden="true">${h.phoneBadge==="🏆 +40 نقطة" && fl.join("")==="📚✏️💡🎯"?`<img src="/assets/study.svg" alt="">`:`<div class="phone"><div class="phone-top">${esc(b.name)}</div><div class="phone-play">▶</div><div class="phone-line w80"></div><div class="phone-line w60"></div><div class="phone-badge">${esc(h.phoneBadge||"🏆 +40 نقطة")}</div></div><div class="float f1">${esc(fl[0]||"📚")}</div><div class="float f2">${esc(fl[1]||"✏️")}</div><div class="float f3">${esc(fl[2]||"💡")}</div><div class="float f4">${esc(fl[3]||"🎯")}</div>`}</div>`:""}</div>`;
   }
   if(w.type==="teachers"){
     const ts=DB.teachers.filter(t=>(!filters.grade||t.grades.includes(filters.grade))&&(!filters.track||t.tracks.includes(filters.track)));
@@ -340,11 +340,11 @@ function renderWidget(w){
     return `<section id="sec-steps"><h2 class="sec center">${esc(w.title||"")}</h2>${w.subtitle?`<p class="sub center">${esc(w.subtitle)}</p>`:""}<div class="steps">${steps.map((s,i)=>`<div class="step"><b class="num">${i+1}</b><div class="step-icon">${esc(s.icon)}</div><h3>${esc(s.text)}</h3></div>`).join("")}</div></section>`;
   }
   if(w.type==="subjects"){
-    const subs=DB.subjects.filter(s=>s.grade===filters.sgrade);
+    const subs=DB.subjects.filter((s,i,list)=>list.findIndex(x=>x.name===s.name)===i && DB.courses.some(c=>c.subject===s.name && c.grade===filters.sgrade));
     const icons={"اللغة العربية":"📖","اللغة الإنجليزية":"🔤","الفيزياء":"⚛️","الكيمياء":"🧪","الأحياء":"🧬","الرياضيات":"➗","التاريخ":"🏛️","الجغرافيا":"🌍","الفلسفة":"🤔","الألماني":"🇩🇪","الفرنسي":"🇫🇷","البرمجة":"💻"};
     return `<section id="sec-subjects"><div class="sec-head"><div><h2 class="sec">${esc(w.title||"")}</h2>${w.subtitle?`<p class="sub">${esc(w.subtitle)}</p>`:""}</div><div class="arrows"><button class="arrow" onclick="scrollRow('srow',1)">›</button><button class="arrow" onclick="scrollRow('srow',-1)">‹</button></div></div>
     <div class="filters"><select onchange="filters.sgrade=this.value;render()">${GRADES.map(g=>`<option ${filters.sgrade===g?"selected":""}>${g}</option>`).join("")}</select></div>
-    <div class="carousel" id="srow">${subs.map(s=>{const cs=DB.courses.filter(c=>c.subject===s.name&&c.grade===s.grade);return `<div class="card subject-card"><div class="subject-icon">${icons[s.name]||"📘"}</div><h3>${esc(s.name)}</h3><span class="badge">${esc(s.grade)}</span><p class="muted">👨‍🏫 ${new Set(cs.map(c=>c.teacherId)).size} مدرس • 📚 ${cs.length} كورس</p><button class="btn sm" onclick="go('subject','${esc(s.id)}')">اعرف اكثر</button></div>`}).join("")||"<p>لا توجد مواد لهذا الصف حاليًا.</p>"}</div></section>`;
+    <div class="carousel" id="srow">${subs.map(s=>{const cs=DB.courses.filter(c=>c.subject===s.name&&c.grade===filters.sgrade);return `<div class="card subject-card"><div class="subject-icon">${icons[s.name]||"📘"}</div><h3>${esc(s.name)}</h3><span class="badge">${esc(filters.sgrade)}</span><p class="muted">👨‍🏫 ${new Set(cs.map(c=>c.teacherId)).size} مدرس • 📚 ${cs.length} كورس</p><button class="btn sm" onclick="go('subject','${esc(s.id)}')">اعرف اكثر</button></div>`}).join("")||"<p>لا توجد مواد لهذا الصف حاليًا.</p>"}</div></section>`;
   }
   if(w.type==="courses"){
     return `<section id="sec-courses"><div class="sec-head"><div><h2 class="sec">${esc(w.title||"")}</h2>${w.subtitle?`<p class="sub">${esc(w.subtitle)}</p>`:""}</div>${w.ctaText?navBtnHtml(w.ctaText,w.ctaTarget||"courses",w.ctaUrl,"btn ghost sm"):""}</div><div class="grid courses-grid">${DB.courses.map(courseCard).join("")}</div></section>`;
@@ -373,8 +373,8 @@ function coursesPage(){
 function teacherPage(id){const t=teacher(id);if(!t)return home();const cs=DB.courses.filter(c=>c.teacherId==id);
 return `<div class="wrap"><div class="panel"><div class="avatar">${esc(t.name[0])}</div><h1>${esc(t.name)}</h1><span class="badge">${esc(t.subject)}</span>${t.grades.map(g=>`<span class="badge">${esc(g)}</span>`).join("")}<p>${esc(t.bio)}</p><p><b>${cs.length}</b> كورس • <b>${DB.enrollments.filter(e=>cs.some(c=>c.id==e.courseId)).length}</b> اشتراك</p></div>
 <h2 class="sec">كورسات المدرس</h2><div class="grid">${cs.map(courseCard).join("")||"<p>لا توجد كورسات بعد.</p>"}</div></div>`}
-function subjectPage(id){const s=DB.subjects.find(x=>x.id==id);if(!s)return home();const cs=DB.courses.filter(c=>c.subject===s.name);
-return `<div class="wrap"><h1>${esc(s.name)} — ${esc(s.grade)}</h1><div class="grid">${cs.map(courseCard).join("")||"<p>لا توجد كورسات في المادة دي حاليًا.</p>"}</div></div>`}
+function subjectPage(id){const s=DB.subjects.find(x=>x.id==id);if(!s)return home();const cs=DB.courses.filter(c=>c.subject===s.name&&c.grade===filters.sgrade);
+return `<div class="wrap"><h1>${esc(s.name)} — ${esc(filters.sgrade)}</h1><div class="grid">${cs.map(courseCard).join("")||"<p>لا توجد كورسات في المادة دي حاليًا.</p>"}</div></div>`}
 function coursePage(id){const c=course(id);if(!c)return home();const t=teacher(c.teacherId);const enrolled=session&&session.role==="student"&&DB.enrollments.some(e=>e.studentId==session.id&&e.courseId==id);
 let body="";
 if(courseTab==="about")body=c.lessons.map((l,i)=>`<div class="lesson"><b>${esc(l.title)}</b><div class="parts">${l.parts.map(p=>`<button class="btn ghost sm" onclick="lessonPart('${esc(c.id)}',${i},'${esc(p)}')">${esc(p)}</button>`).join("")}</div></div>`).join("");
@@ -426,7 +426,7 @@ if(isCloudUser()&&cloudState.hasCloudData){
 }
 if(cloudState.hasCloudData&&!isCloudUser()){toast("سجّل دخولك بحساب جوجل لنشر سؤال");return}
 DB.forum.push({id:Date.now(),courseId:cid,author:session?session.name:"زائر",text:v,reply:""});save();render()}
-function loginPage(){return `<div class="wrap"><div class="panel" style="max-width:480px;margin:30px auto"><h1>تسجيل الدخول</h1>
+function loginPage(){return `<div class="wrap"><div class="panel" style="max-width:480px;margin:30px auto"><h1>تسجيل الدخول</h1>${SITE().branding.showDemoButtons!==false?`<button class="btn ghost sm" onclick="demoLogin('admin')">تجربة الأدمن</button> <button class="btn ghost sm" onclick="demoLogin('teacher')">تجربة المدرس</button>`:""}
 <button class="btn google-btn big-google" style="width:100%;justify-content:center;margin-bottom:14px" onclick="googleSignIn()"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/></svg><span>المتابعة بحساب جوجل</span></button>
 <div class="divider-or"><span>أو الدخول التجريبي المحلي</span></div>
 <label>رقم الموبايل</label><input id="ph" style="width:100%" placeholder="01000000001">

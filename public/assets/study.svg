@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 410">
+<defs>
+<linearGradient id="v" x2=".4" y2="1"><stop stop-color="#9977ff"/><stop offset="1" stop-color="#4923ca"/></linearGradient>
+<linearGradient id="b"><stop stop-color="#25185f"/><stop offset=".55" stop-color="#5b47aa"/><stop offset="1" stop-color="#171040"/></linearGradient>
+<linearGradient id="y" x2="0" y2="1"><stop stop-color="#ffdf62"/><stop offset="1" stop-color="#ff9224"/></linearGradient>
+<g id="book"><path fill="currentColor" d="M70 0L234 -39 363 7V65L207 112 63 58Q32 25 70 0"/><path fill="#fff8ef" d="M206 62L357 17Q346 38 357 56L206 101Q193 80 206 62"/><path fill="#24125e" opacity=".23" d="M70 0L210 52Q187 78 207 112L63 58Q32 25 70 0"/><path stroke="white" opacity=".65" stroke-width="6" d="M94 20Q78 33 91 54M109 26Q93 40 106 60"/></g>
+<path id="star" d="M0 -24Q3 -3 19 0Q3 3 0 24Q-3 3 -19 0Q-3 -3 0 -24"/>
+</defs>
+<circle cx="266" cy="209" r="182" fill="#dcd3ff"/>
+<ellipse cx="265" cy="367" rx="186" ry="16" fill="#cfc2fa"/>
+<path d="M73 125C-93 348 505 162 474 300Q464 329 430 313" stroke="#967be8" stroke-width="2" stroke-dasharray="7 7" fill="none"/>
+<use href="#book" x="69" y="257" color="#673dee"/>
+<use href="#book" x="48" y="197" color="#ffab27"/>
+<path fill="#ff6065" d="M295 256l30 -9v56l-15 -9 -15 18"/>
+<g transform="rotate(-9 260 150)">
+<path fill="url(#b)" d="M154 105V199Q251 266 364 199V105"/>
+<path fill="#29166e" d="M74 112l185 -66 190 66v11l-190 68 -185 -68"/>
+<path fill="url(#v)" d="M74 112l185 -68 190 68 -190 68"/>
+<path d="M258 113L124 146V207" fill="none" stroke="#ffc13b" stroke-width="7" stroke-linejoin="round"/>
+<ellipse cx="258" cy="110" rx="15" ry="8" fill="url(#y)"/>
+<path fill="url(#y)" d="M122 193Q108 210 106 244Q122 251 142 244Q140 207 122 193"/>
+<circle fill="#ffb328" cx="124" cy="193" r="11"/></g>
+<use href="#star" x="73" y="200" fill="#7242f6"/><use href="#star" x="423" y="173" fill="#ffab25"/><use href="#star" x="135" y="57" fill="#ffae26"/>
+<g transform="translate(428 225) rotate(27)"><rect width="30" height="110" rx="7" fill="url(#y)"/><path fill="#ff7189" d="M0 16V3Q15 -6 30 3V16"/><path fill="#fff" d="M0 16H30V24H0"/><path fill="#ffd6ab" d="M0 107H30L15 140"/><path fill="#271b54" d="M10 129H20L15 140"/></g>
+<path fill="#8761ff" d="M407 40L509 16 458 91 450 57Z"/><path fill="#fff" d="M450 57L509 16 439 51"/>
+</svg>
