@@ -1,5 +1,6 @@
 import { getStorage, ref, uploadBytesResumable, getDownloadURL } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-storage.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
+import { getAnalytics, isSupported as isAnalyticsSupported } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-analytics.js';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -9,6 +10,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
 import {
   getFirestore,
+  initializeFirestore,
   collection,
   doc,
   getDoc,
@@ -26,7 +28,7 @@ import {
   writeBatch,
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
 
-const BOOTSTRAP_ADMIN_EMAIL = 'omarmagedugm@gmail.com';
+const BOOTSTRAP_ADMIN_EMAIL = 'megastudiodm@gmail.com';
 
 const OperationType = Object.freeze({
   CREATE: 'create',
@@ -41,6 +43,8 @@ let app = null;
 let auth = null;
 let db = null;
 let storage;
+let analytics = null;
+let activeStorageBucket = '';
 let googleProvider = null;
 let currentUser = null;
 let currentProfile = null;
@@ -111,8 +115,10 @@ async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const code = error && error.code ? String(error.code) : '';
+    const msg = error instanceof Error ? error.message : String(error);
+    if (code === 'unavailable' || msg.includes('the client is offline')) {
+      console.warn('Firestore unavailable: verify Firestore Database is created/enabled for this Firebase project.');
     }
   }
 }
@@ -215,6 +221,18 @@ async function loadPublicData() {
       result.site = siteSnap.data();
     }
   } catch (error) {
+    const code = error && error.code ? String(error.code) : '';
+    const msg = String(error?.message || '');
+    if (code === 'unavailable' || msg.includes('the client is offline')) {
+      const offlineErr = new Error('Firestore database is offline or not enabled for this project.');
+      offlineErr.code = 'unavailable';
+      throw offlineErr;
+    }
+    if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+      const permErr = new Error('Firestore rules have not been published yet for this project.');
+      permErr.code = 'permission-denied';
+      throw permErr;
+    }
     handleFirestoreError(error, OperationType.GET, 'site/config');
   }
 
@@ -319,6 +337,153 @@ async function saveSiteConfig(site) {
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'site/config');
   }
+}
+
+async function seedInitialData(localDb, existingIds = {}) {
+  if (!db || !currentUser || !isAdminUser) {
+    throw new Error('Admin login required');
+  }
+  const hasT = new Set((existingIds.teachers || []).map(String));
+  const hasS = new Set((existingIds.subjects || []).map(String));
+  const hasC = new Set((existingIds.courses || []).map(String));
+  const hasSes = new Set((existingIds.sessions || []).map(String));
+  const hasF = new Set((existingIds.forum || []).map(String));
+  const teacherIdMap = new Map();
+  const courseIdMap = new Map();
+
+  // Stage 1: Independent parent collections (teachers, subjects, site/config)
+  const batch1 = writeBatch(db);
+  let count1 = 0;
+  for (const t of (localDb.teachers || []).slice(0, 20)) {
+    const tid = safeId(`t_${t.id}`, 't');
+    teacherIdMap.set(String(t.id), tid);
+    if (hasT.has(tid)) continue;
+    count1++;
+    batch1.set(doc(db, 'teachers', tid), {
+      name: str(t.name, 120),
+      subject: str(t.subject, 100),
+      grades: Array.isArray(t.grades) ? t.grades.slice(0, 10).map((g) => str(g, 60)) : [],
+      tracks: Array.isArray(t.tracks) ? t.tracks.slice(0, 10).map((g) => str(g, 60)) : [],
+      bio: str(t.bio || '', 1000),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  for (const s of (localDb.subjects || []).slice(0, 30)) {
+    const sid = safeId(`s_${s.id}`, 's');
+    if (hasS.has(sid)) continue;
+    count1++;
+    batch1.set(doc(db, 'subjects', sid), {
+      name: str(s.name, 100),
+      grade: str(s.grade, 80),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (!existingIds.hasSite) {
+    count1++;
+    batch1.set(doc(db, 'site', 'config'), cleanSitePayload(localDb.site || {}, currentUser.uid));
+  }
+
+  if (count1 > 0) {
+    try {
+      await batch1.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'seed_batch_parents');
+    }
+  }
+
+  // Stage 2: Children of teachers (private info & courses)
+  const batch2 = writeBatch(db);
+  let count2 = 0;
+  for (const t of (localDb.teachers || []).slice(0, 20)) {
+    const tid = teacherIdMap.get(String(t.id));
+    if (tid && !hasT.has(tid) && t.phone) {
+      count2++;
+      batch2.set(doc(db, 'teachers', tid, 'private', 'info'), {
+        phone: str(t.phone, 40),
+        email: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  for (const c of (localDb.courses || []).slice(0, 30)) {
+    const cid = safeId(`c_${c.id}`, 'c');
+    const tid = teacherIdMap.get(String(c.teacherId));
+    if (!tid) continue;
+    courseIdMap.set(String(c.id), cid);
+    if (hasC.has(cid)) continue;
+    count2++;
+    batch2.set(doc(db, 'courses', cid), {
+      teacherId: tid,
+      subject: str(c.subject, 100),
+      grade: str(c.grade, 80),
+      price: Math.max(0, Math.min(100000, Number(c.price) || 0)),
+      pkg: str(c.pkg, 100),
+      mandatory: Boolean(c.mandatory),
+      title: str(c.title, 160),
+      desc: str(c.desc || '', 2000),
+      start: str(c.start || '', 80),
+      end: str(c.end || '', 80),
+      lessons: Array.isArray(c.lessons) ? c.lessons.slice(0, 50) : [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (count2 > 0) {
+    try {
+      await batch2.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'seed_batch_courses');
+    }
+  }
+
+  // Stage 3: Children of courses (sessions & forum)
+  const batch3 = writeBatch(db);
+  let count3 = 0;
+  for (const ses of (localDb.sessions || []).slice(0, 20)) {
+    const cid = courseIdMap.get(String(ses.courseId));
+    if (!cid) continue;
+    const id = safeId(`ses_${ses.id}`, 'ses');
+    if (hasSes.has(id)) continue;
+    count3++;
+    batch3.set(doc(db, 'sessions', id), {
+      courseId: cid,
+      title: str(ses.title, 160),
+      when: str(ses.when, 120),
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  for (const f of (localDb.forum || []).slice(0, 20)) {
+    const cid = courseIdMap.get(String(f.courseId));
+    if (!cid) continue;
+    const id = safeId(`f_${f.id}`, 'f');
+    if (hasF.has(id)) continue;
+    count3++;
+    batch3.set(doc(db, 'forum', id), {
+      courseId: cid,
+      authorUid: currentUser.uid,
+      author: str(f.author, 120),
+      text: str(f.text, 2000),
+      reply: str(f.reply || '', 2000),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (count3 > 0) {
+    try {
+      await batch3.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'seed_batch_children');
+    }
+  }
+  return count1 + count2 + count3;
 }
 
 async function enrollInCourse(courseId, studentName) {
@@ -468,12 +633,20 @@ async function saveLesson(courseId, title, source, lessonId) {
   if (!isAdminUser) throw new Error('Admin required');
   const parent = doc(db, 'courses', String(courseId));
   const id = lessonId || crypto.randomUUID();
+  const isPdf = source && source.kind === 'pdf';
   await runTransaction(db, async tx => {
     const snap = await tx.get(parent);
     const lessons = [...snap.data().lessons];
     const i = lessons.findIndex(l => String(l.id) === id);
     if (i < 0 && (lessonId || lessons.length >= 50)) throw new Error('Lesson unavailable');
-    lessons[i < 0 ? lessons.length : i] = { id, title, parts: ['شرح'], video: true };
+    lessons[i < 0 ? lessons.length : i] = {
+      id,
+      title,
+      parts: [isPdf ? 'PDF' : 'شرح'],
+      video: !isPdf,
+      pdf: isPdf,
+      mediaType: source.kind,
+    };
     tx.set(doc(parent, 'media', id), source);
     tx.update(parent, { lessons, updatedAt: serverTimestamp() });
   });
@@ -700,9 +873,23 @@ async function init() {
       return r.json();
     });
     app = initializeApp(cfg);
+    activeStorageBucket = String(cfg.storageBucket || '');
     storage = getStorage(app);
     auth = getAuth(app);
-    db = getFirestore(app, cfg.firestoreDatabaseId);
+    try {
+      db = cfg.firestoreDatabaseId
+        ? initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, cfg.firestoreDatabaseId)
+        : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+    } catch {
+      db = cfg.firestoreDatabaseId ? getFirestore(app, cfg.firestoreDatabaseId) : getFirestore(app);
+    }
+    if (cfg.measurementId) {
+      isAnalyticsSupported()
+        .then((supported) => {
+          if (supported) analytics = getAnalytics(app);
+        })
+        .catch(() => {});
+    }
     googleProvider = new GoogleAuthProvider();
     googleProvider.setCustomParameters({ prompt: 'select_account' });
     configLoaded = true;
@@ -727,11 +914,18 @@ async function init() {
       get isAdmin() {
         return isAdminUser;
       },
+      get storageBucket() {
+        return activeStorageBucket;
+      },
+      get analytics() {
+        return analytics;
+      },
       signInWithGoogle,
       signOutGoogle,
       loadPublicData,
       loadRoleData,
       saveSiteConfig,
+      seedInitialData,
 
       enrollInCourse,
       submitExamOrHw,

@@ -3,7 +3,7 @@ service firebase.storage {
   match /b/{bucket}/o {
     function uploader() {
       return request.auth != null && request.auth.token.email_verified == true
-        && (request.auth.token.email.lower() == 'omarmagedugm@gmail.com'
+        && (request.auth.token.email.lower() == 'megastudiodm@gmail.com'
           || ('mediaAdmin' in request.auth.token && request.auth.token.mediaAdmin == true));
     }
     match /images/{file} {
@@ -16,6 +16,11 @@ service firebase.storage {
       allow get, delete: if uploader();
       allow create: if uploader() && request.resource.size <= 1024 * 1024 * 1024
         && request.resource.contentType.matches('video/(mp4|webm)');
+    }
+    match /pdfs/{file} {
+      allow get, delete: if uploader();
+      allow create: if uploader() && request.resource.size <= 50 * 1024 * 1024
+        && request.resource.contentType == 'application/pdf';
     }
   }
 }

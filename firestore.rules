@@ -35,7 +35,7 @@ service cloud.firestore {
     function isBootstrapAdmin() {
       return isVerified()
         && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'omarmagedugm@gmail.com';
+        && request.auth.token.email.lower() == 'megastudiodm@gmail.com';
     }
 
     function isAdmin() {
@@ -307,7 +307,10 @@ service cloud.firestore {
         && incoming().keys().hasOnly(['kind', 'value'])
         && ((incoming().kind == 'youtube' && incoming().value.matches('[a-zA-Z0-9_-]{11}'))
           || (incoming().kind == 'storage' && isBoundedStr(incoming().value, 2048)
-            && incoming().value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/gen-lang-client-0026252792[.]firebasestorage[.]app/o/videos%2F.*')));
+            && incoming().value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/gen-lang-client-0026252792[.]firebasestorage[.]app/o/videos%2F.*'))
+          || (incoming().kind == 'pdf' && isBoundedStr(incoming().value, 2048)
+            && (incoming().value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/gen-lang-client-0026252792[.]firebasestorage[.]app/o/pdfs%2F.*')
+              || incoming().value.matches('https://.*'))));
       allow delete: if isAdmin();
     }
 

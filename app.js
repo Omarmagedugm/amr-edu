@@ -238,6 +238,7 @@ async function syncPublicFromCloud(){
       DB.site=data.site;
       ensureSite(DB);
       cloudState.hasCloudData=true;
+      cloudState.hasSiteConfig=true;
     }
     if(!preview||data.teachers.length||data.courses.length||data.subjects.length){
       DB.teachers=data.teachers;
@@ -250,7 +251,11 @@ async function syncPublicFromCloud(){
     if(Array.isArray(data.leaderboard))DB.leaderboard=data.leaderboard;
     render();
   }catch(e){
-    cloudState.failed=true;render();console.error("Cloud public load failed:",e);
+    cloudState.failed=true;
+    cloudState.errorCode=(e&&e.code)||"";
+    cloudState.offline=cloudState.errorCode==="unavailable";
+    render();
+    console.warn("Cloud public load failed:",e&&e.message?e.message:e);
   }
 }
 async function syncRoleFromCloud(){
@@ -275,6 +280,37 @@ async function syncRoleFromCloud(){
     console.error("Cloud role load failed:",e);
   }
 }
+async function seedCloudNow(){
+  if(!isCloudAdmin()){toast("سجّل دخولك بحساب الأدمن أولاً");return}
+  const btn=$("#seedBtn");if(btn){btn.disabled=true;btn.textContent="جاري تعبئة المحتوى…"}
+  try{
+    const sample=mkCourses(seed());
+    sample.site=DB.site||defaultSite();
+    sample.sessions.push(
+      {id:2,courseId:3,title:"مراجعة مباشرة: قانون أوم والدوائر",when:"السبت 8 مساءً"},
+      {id:3,courseId:12,title:"حل مسائل التفاضل والتكامل",when:"الإثنين 6 مساءً"}
+    );
+    sample.forum.push(
+      {id:2,courseId:3,author:"يوسف محمد",text:"ما الفرق بين التوالي والتوازي في المقاومات؟",reply:"محمد سامي: في التوالي التيار ثابت وفي التوازي فرق الجهد ثابت."},
+      {id:3,courseId:4,author:"سارة علي",text:"هل التسمية بنظام IUPAC مطلوبة كاملة؟",reply:"منى خالد: نعم، وهي من أهم أسئلة الامتحان."}
+    );
+    const added=await window.FRAME_FB.seedInitialData(sample,{
+      hasSite:Boolean(cloudState.hasSiteConfig),
+      teachers:DB.teachers.map(x=>x.id),
+      subjects:DB.subjects.map(x=>x.id),
+      courses:DB.courses.map(x=>x.id),
+      sessions:DB.sessions.map(x=>x.id),
+      forum:DB.forum.map(x=>x.id),
+    });
+    await syncPublicFromCloud();
+    toast(added>0?"تم إضافة المحتوى التجريبي للموقع بنجاح":"المحتوى التجريبي مضاف بالفعل");
+  }catch(e){
+    console.error("Seed failed:",e);
+    toast("تعذّر تعبئة المحتوى التجريبي");
+  }finally{
+    const b=$("#seedBtn");if(b){b.disabled=false;b.textContent="تعبئة محتوى تجريبي"}
+  }
+}
 const subjectSymbols = new Map([
   ["اللغة العربية", '<path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/><path stroke="var(--detail)" d="M5 9l4 1m6 0 4-1m-14 4 4 1m6 0 4-1"/>'],
   ["اللغة الإنجليزية", '<path d="M2 19 7 5l5 14M4 14h6"/><path stroke="var(--detail)" d="M21 19v-9m0 4.5a3.5 4.5 0 1 0-7 0 3.5 4.5 0 1 0 7 0"/>'],
@@ -293,9 +329,10 @@ function subjectIcon(name){
   const symbol=subjectSymbols.get(String(name).trim()) || '<path d="M2 9l10-5 10 5-10 5ZM6 12v5q6 5 12 0v-5m4-3v8"/>';
   return `<svg class="subject-symbol" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${symbol}</svg>`;
 }
-const storageBase="https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0026252792.firebasestorage.app/o/";
+const defaultStorageBucket="gen-lang-client-0026252792.firebasestorage.app";
+function storageBaseUrl(){const b=(window.FRAME_FB&&window.FRAME_FB.storageBucket)||defaultStorageBucket;return `https://firebasestorage.googleapis.com/v0/b/${b}/o/`; }
 function mediaImage(src){
-  return typeof src==="string" && (src.startsWith(storageBase+"images%2F") || src.startsWith("data:image/jpeg;base64,"));
+  return typeof src==="string" && (src.startsWith(storageBaseUrl()+"images%2F") || src.startsWith("data:image/jpeg;base64,"));
 }
 function coverArt(c){
   return mediaImage(c.coverImage)?`<img class="course-art" alt="" src="${esc(c.coverImage)}">`:subjectIcon(c.subject);
@@ -311,12 +348,31 @@ function youtubeId(input){
     return /^[\w-]{11}$/.test(key||"")?key:"";
   }catch{return ""}
 }
+function safePdfUrl(input){
+  try{
+    const u=new URL(String(input||"").trim());
+    return u.protocol==="https:"?u.href:"";
+  }catch{return ""}
+}
+function pdfEmbedUrl(url){
+  const safe=safePdfUrl(url);
+  if(!safe)return "";
+  const gd=safe.match(/^https:\/\/drive\.google\.com\/file\/d\/([\w-]+)/);
+  if(gd)return `https://drive.google.com/file/d/${gd[1]}/preview`;
+  return safe;
+}
 function mediaPlayer(source){
   if(source?.kind==="youtube" && /^[\w-]{11}$/.test(source.value)){
     return `<iframe title="فيديو الشرح" class="video-frame" src="https://www.youtube-nocookie.com/embed/${source.value}" allow="fullscreen; picture-in-picture" allowfullscreen></iframe>`;
   }
-  if(source?.kind==="storage" && source.value.startsWith(storageBase+"videos%2F")){
+  if(source?.kind==="storage" && source.value.startsWith(storageBaseUrl()+"videos%2F")){
     return `<video class="video-frame" controls playsinline preload="metadata" src="${esc(source.value)}"></video>`;
+  }
+  if(source?.kind==="pdf"){
+    const openUrl=safePdfUrl(source.value);
+    const embedUrl=pdfEmbedUrl(openUrl);
+    if(!openUrl)return "";
+    return `<iframe title="ملف PDF" class="pdf-frame" src="${esc(embedUrl)}"></iframe><div class="card-actions" style="margin:8px 0 12px"><a class="btn green sm" href="${esc(openUrl)}" target="_blank" rel="noopener noreferrer">فتح / تحميل ملف PDF ↗</a></div>`;
   }
   return "";
 }
@@ -324,70 +380,116 @@ async function playLesson(courseId,index){
   const lesson=course(courseId)?.lessons[index];
   if(!lesson)return;
   if(!isCloudAdmin()&&!DB.enrollments.some(e=>e.studentId===session?.id && e.courseId==courseId)){
-    toast("اشترك في الكورس أولاً لمشاهدة الدرس");return;
+    toast("اشترك في الكورس أولاً لفتح الدرس");return;
   }
-  modal('<p id="loadingVideo">جاري تحميل الفيديو…</p>');
+  modal(`<p id="loadingVideo">${lesson.pdf?"جاري تحميل ملف PDF…":"جاري تحميل الفيديو…"}</p>`);
   const status=$("#loadingVideo");
   try{
     const player=mediaPlayer(await window.FRAME_FB.readLesson(courseId,lesson.id));
     if(!player)throw Error();
     if(status.isConnected)modal(`<h3>${esc(lesson.title)}</h3>${player}<button class="btn ghost" onclick="closeModal()">إغلاق</button>`);
-  }catch{status.textContent="تعذّر فتح الفيديو. تحقق من الاتصال والاشتراك."}
+  }catch{status.textContent="تعذّر فتح المحتوى. تحقق من الاتصال والاشتراك."}
 }
 function mediaForm(cid,index=-1,cover=false){
   if(!isCloudAdmin()){toast("رفع الملفات متاح في لوحة إدارة الموقع بحساب جوجل");return}
-  const c=course(cid),l=c.lessons[index];
+  const c=course(cid);if(!c)return;
+  const l=c.lessons[index];
+  const initKind=l?.mediaType||(l?.pdf?"pdf":"youtube");
   modal(`<form data-id="${esc(cid)}" data-index="${index}" onsubmit="event.preventDefault();publishMedia(this)">
     <h3>${cover?"غلاف الكورس":l?"تحديث الدرس":"إضافة درس"} · ${esc(c.title)}</h3>
     <fieldset>
     ${cover?`<input name="kind" type="hidden" value="cover"><label>اختر صورة أفقية حتى 10 ميجابايت<input name="mediaFile" type="file" accept="image/jpeg,image/png,image/webp" required onchange="previewMedia(this.form)"></label>`:
     `<label>عنوان الدرس<input name="lessonTitle" maxlength="160" required value="${esc(l?.title||"")}"></label>
-    <label>مصدر الشرح<select name="kind" onchange="previewMedia(this.form)"><option value="youtube">رابط يوتيوب</option><option value="storage">رفع فيديو إلى Firebase</option></select></label>
-    <label>رابط الفيديو<input name="youtube" type="url" dir="ltr" placeholder="https://youtu.be/…" oninput="previewMedia(this.form)"></label>
-    <label hidden>فيديو MP4 أو WebM حتى 1 جيجابايت<input name="mediaFile" type="file" accept="video/mp4,video/webm" onchange="previewMedia(this.form)"></label>`}
+    <label>نوع المحتوى<select name="kind" onchange="previewMedia(this.form)">
+      <option value="youtube" ${initKind==="youtube"?"selected":""}>رابط يوتيوب (YouTube)</option>
+      <option value="storage" ${initKind==="storage"?"selected":""}>رفع ملف فيديو (MP4 / WebM)</option>
+      <option value="pdf" ${initKind==="pdf"?"selected":""}>رفع ملف PDF</option>
+      <option value="pdf_url">رابط ملف PDF خارجي (HTTPS / Google Drive)</option>
+    </select></label>
+    <label>رابط الفيديو (YouTube)<input name="youtube" type="url" dir="ltr" placeholder="https://youtu.be/…" oninput="previewMedia(this.form)"></label>
+    <label hidden>رابط ملف PDF<input name="pdfUrl" type="url" dir="ltr" placeholder="https://…/file.pdf أو رابط Google Drive" oninput="previewMedia(this.form)"></label>
+    <label hidden><span class="file-hint">فيديو MP4 أو WebM حتى 1 جيجابايت</span><input name="mediaFile" type="file" accept="video/mp4,video/webm" onchange="previewMedia(this.form)"></label>`}
     <div class="media-preview"></div>
     <button class="btn green">حفظ ونشر</button> <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
     </fieldset><p role="status"></p></form>`);
+  if(!cover)previewMedia(document.querySelector("#modal form"));
 }
 function previewMedia(form){
-  const {kind,youtube,mediaFile}=form.elements;
+  if(!form)return;
+  const {kind,youtube,pdfUrl,mediaFile}=form.elements;
   const area=form.querySelector(".media-preview");
+  const hint=form.querySelector(".file-hint");
   area.replaceChildren();
-  if(form.objectUrl)URL.revokeObjectURL(form.objectUrl);
-  if(youtube){
-    youtube.parentElement.hidden=kind.value!=="youtube";
-    youtube.disabled=youtube.parentElement.hidden;
-    mediaFile.parentElement.hidden=!youtube.disabled;
-    if(!youtube.disabled){
-      const key=youtubeId(youtube.value);
-      area.innerHTML=key?mediaPlayer({kind:"youtube",value:key}):"أدخل رابط فيديو يوتيوب صالح";
-      return;
+  if(form.objectUrl){URL.revokeObjectURL(form.objectUrl);form.objectUrl=""}
+  if(kind.value==="cover"){
+    const file=mediaFile.files[0];if(!file)return;
+    const img=document.createElement("img");img.className="video-frame";
+    form.objectUrl=URL.createObjectURL(file);img.src=form.objectUrl;area.append(img);return;
+  }
+  const isYt=kind.value==="youtube";
+  const isPdfUrl=kind.value==="pdf_url";
+  const isFile=kind.value==="storage"||kind.value==="pdf";
+  if(youtube){youtube.parentElement.hidden=!isYt;youtube.disabled=!isYt}
+  if(pdfUrl){pdfUrl.parentElement.hidden=!isPdfUrl;pdfUrl.disabled=!isPdfUrl}
+  if(mediaFile){
+    mediaFile.parentElement.hidden=!isFile;mediaFile.disabled=!isFile;
+    if(kind.value==="pdf"){
+      mediaFile.accept="application/pdf,.pdf";
+      if(hint)hint.textContent="ملف PDF حتى 50 ميجابايت";
+    }else{
+      mediaFile.accept="video/mp4,video/webm";
+      if(hint)hint.textContent="فيديو MP4 أو WebM حتى 1 جيجابايت";
     }
+  }
+  if(isYt){
+    const key=youtubeId(youtube.value);
+    area.innerHTML=key?mediaPlayer({kind:"youtube",value:key}):"أدخل رابط فيديو يوتيوب صالح";
+    return;
+  }
+  if(isPdfUrl){
+    const url=safePdfUrl(pdfUrl.value);
+    area.innerHTML=url?mediaPlayer({kind:"pdf",value:url}):"أدخل رابط PDF يبدأ بـ https://";
+    return;
   }
   const file=mediaFile.files[0];
   if(!file)return;
-  const img=kind.value==="cover";
-  const el=document.createElement(img?"img":"video");
-  el.controls=true;
-  el.className="video-frame";
   form.objectUrl=URL.createObjectURL(file);
-  el.src=form.objectUrl;
-  area.append(el);
+  if(kind.value==="pdf"){
+    const fr=document.createElement("iframe");
+    fr.className="pdf-frame";fr.title="معاينة ملف PDF";fr.src=form.objectUrl;
+    area.append(fr);
+  }else{
+    const el=document.createElement("video");
+    el.controls=true;el.className="video-frame";el.src=form.objectUrl;
+    area.append(el);
+  }
 }
 async function publishMedia(form){
   if(!isCloudAdmin())return;
-  const {kind,mediaFile,youtube,lessonTitle}=form.elements;
+  const {kind,mediaFile,youtube,pdfUrl,lessonTitle}=form.elements;
   const cid=form.dataset.id,lesson=course(cid).lessons[Number(form.dataset.index)];
   const state=form.querySelector("[role=status]"),group=form.querySelector("fieldset");
-  const img=kind.value==="cover",title=lessonTitle?.value.trim();
+  const mode=kind.value;
+  const img=mode==="cover",title=lessonTitle?.value.trim();
   if(!img&&!title){state.textContent="اكتب عنوان الدرس";return}
   if(!img&&!lesson&&course(cid).lessons.length>=50){state.textContent="الحد الأقصى 50 درس للكورس";return}
-  let value;
+  let value="",storeKind=mode;
   group.disabled=true;
   try{
-    if(kind.value==="youtube"){
+    if(mode==="youtube"){
       value=youtubeId(youtube.value);
       if(!value){state.textContent="رابط يوتيوب غير صالح";return}
+    }else if(mode==="pdf_url"){
+      value=safePdfUrl(pdfUrl.value);
+      if(!value){state.textContent="أدخل رابط PDF صالح يبدأ بـ https://";return}
+      storeKind="pdf";
+    }else if(mode==="pdf"){
+      const f=mediaFile.files[0];
+      if(!f||!(f.type==="application/pdf"||/\.pdf$/i.test(f.name))||f.size>50*1024*1024){
+        state.textContent="اختر ملف PDF صالح حتى 50 ميجابايت";return;
+      }
+      value=await window.FRAME_FB.uploadMedia(f,"pdfs",n=>state.textContent=`جاري رفع ملف PDF… ${n}%`);
+      storeKind="pdf";
     }else{
       const f=mediaFile.files[0];
       if(!f||!(img?["image/jpeg","image/png","image/webp"]:["video/mp4","video/webm"]).includes(f.type)||f.size>(img?10:1024)*1024*1024){
@@ -397,11 +499,14 @@ async function publishMedia(form){
     }
     state.textContent="جاري حفظ البيانات…";
     if(img)await window.FRAME_FB.saveCourseCover(cid,value);
-    else await window.FRAME_FB.saveLesson(cid,title,{kind:kind.value,value},lesson?String(lesson.id):"");
+    else await window.FRAME_FB.saveLesson(cid,title,{kind:storeKind,value},lesson?String(lesson.id):"");
     if(form.isConnected)closeModal();
     await syncPublicFromCloud();
-    toast("تم النشر");
-  }catch{state.textContent="تعذّر النشر. تحقق من الاتصال وصلاحيات Firebase."}
+    toast("تم النشر بنجاح");
+  }catch(err){
+    console.error("Media publish failed:",err);
+    state.textContent=mode==="pdf"||mode==="storage"||img?"تعذّر الرفع. تأكد من تفعيل Firebase Storage ونشر storage.rules وfirestore.rules.":"تعذّر النشر. تحقق من الاتصال وصلاحيات Firebase.";
+  }
   finally{group.disabled=false}
 }
 function lessonManager(){
@@ -409,11 +514,11 @@ function lessonManager(){
     <h3>${esc(c.title)}</h3>
     <div class="card-actions">
     <button class="btn sm" onclick="mediaForm(this.closest('section').dataset.id,-1,true)">رفع غلاف</button>
-    <button class="btn green sm" onclick="mediaForm(this.closest('section').dataset.id)">+ درس فيديو</button>
+    <button class="btn green sm" onclick="mediaForm(this.closest('section').dataset.id)">+ إضافة درس (فيديو / PDF)</button>
     </div>
-    ${c.lessons.map((l,i)=>`<div class="lesson">${esc(l.title)}
-    <button class="btn ghost sm" onclick="mediaForm(this.closest('section').dataset.id,${i})">تعديل الفيديو</button>
-    ${l.video?`<button class="btn sm" onclick="playLesson(this.closest('section').dataset.id,${i})">مشاهدة</button>`:""}</div>`).join("")}
+    ${c.lessons.map((l,i)=>`<div class="lesson">${l.pdf?'<span class="badge">PDF</span>':'<span class="badge grn">فيديو</span>'} <strong>${esc(l.title)}</strong>
+    <button class="btn ghost sm" onclick="mediaForm(this.closest('section').dataset.id,${i})">تعديل</button>
+    ${(l.video||l.pdf)?`<button class="btn sm" onclick="playLesson(this.closest('section').dataset.id,${i})">${l.pdf?"فتح PDF":"مشاهدة"}</button>`:""}</div>`).join("")}
     </section>`).join("")||"<p>أضف كورس من الكورسات والباقات أولاً.</p>";
 }
 function googleAccount(){
@@ -546,7 +651,16 @@ function renderWidget(w){
   return renderCustomWidget(w);
 }
 function home(){
-  if(!preview&&!cloudState.loaded)return `<div class="wrap panel" role="status">${cloudState.failed?"تعذّر تحميل المنصة. تحقق من الاتصال. <button class=btn onclick=location.reload()>إعادة المحاولة</button>":"جاري تحميل المنصة…"}</div>`;
+  if(!preview&&!cloudState.loaded){
+    const msg=cloudState.failed
+      ?(cloudState.errorCode==="permission-denied"
+        ?"قاعدة البيانات متصلة لكن صلاحيات القراءة مقفولة. الصق محتوى ملف firestore.rules في تبويب Rules داخل Firestore Database واضغط Publish ثم أعد المحاولة."
+        :cloudState.offline
+          ?"تعذّر الاتصال بقاعدة بيانات Firestore. تأكد من تفعيل Firestore Database في مشروع Firebase ثم أعد المحاولة."
+          :"تعذّر تحميل المنصة. تحقق من الاتصال.")
+      :"جاري تحميل المنصة…";
+    return `<div class="wrap panel" role="status">${msg}${cloudState.failed?' <button class="btn" onclick="location.reload()">إعادة المحاولة</button>':""}</div>`;
+  }
   const widgets=(SITE().widgets||[]).filter(w=>preview||!["teachers","subjects","courses"].includes(w.type)||(w.type==="teachers"?DB.teachers.length:DB.courses.length));
   return `<div class="wrap">${widgets.map(renderWidget).join("")}</div>`;
 }
@@ -754,8 +868,8 @@ return `<div class="wrap"><h1>${esc(s.name)} — ${esc(filters.sgrade)}</h1><div
 function coursePage(id){const c=course(id);if(!c)return home();const t=teacher(c.teacherId);const enrolled=session&&session.role==="student"&&DB.enrollments.some(e=>e.studentId==session.id&&e.courseId==id);
 let body="";
 if(courseTab==="about"&&!preview){
-  body=c.lessons.map((lesson,i)=>`<div class="lesson"><strong>${esc(lesson.title)}</strong><div class="parts">
-    ${lesson.video?`<button class="btn sm" data-id="${esc(c.id)}" onclick="playLesson(this.dataset.id,${i})">▶ مشاهدة الشرح</button>`:"الفيديو غير متاح حاليًا"}
+  body=c.lessons.map((lesson,i)=>`<div class="lesson"><strong>${lesson.pdf?'<span class="badge">PDF</span> ':""}${esc(lesson.title)}</strong><div class="parts">
+    ${lesson.pdf?`<button class="btn green sm" data-id="${esc(c.id)}" onclick="playLesson(this.dataset.id,${i})">📄 فتح ملف PDF</button>`:lesson.video?`<button class="btn sm" data-id="${esc(c.id)}" onclick="playLesson(this.dataset.id,${i})">▶ مشاهدة الشرح</button>`:"المحتوى غير متاح حاليًا"}
     </div></div>`).join("")||"<p>لم تُنشر دروس لهذا الكورس بعد.</p>";
 }
 if(courseTab==="about"&&preview)body=c.lessons.map((l,i)=>`<div class="lesson"><b>${esc(l.title)}</b><div class="parts">${l.parts.map(p=>`<button class="btn ghost sm" onclick="lessonPart('${esc(c.id)}',${i},'${esc(p)}')">${esc(p)}</button>`).join("")}</div></div>`).join("");
@@ -930,7 +1044,7 @@ function addCourse(teacherId){
   if(!fv("title").trim()||!fv("subject").trim()||!fv("price").trim()||!Number.isFinite(+fv("price"))||+fv("price")<0||+fv("price")>100000){toast("أدخل العنوان والمادة والسعر، واكتب 0 للمجاني");return}
   const data={teacherId:teacherId||DB.teachers[names.indexOf(fv("teacherChoice"))].id,subject:fv("subject"),grade:fv("grade"),price:+fv("price"),pkg:fv("pkg"),mandatory:fv("mandatory")==="إلزامي",title:fv("title"),desc:fv("description")||fv("title"),start:fv("start"),end:fv("end"),lessons:[]};
   if(isCloudAdmin()){
-    try{await window.FRAME_FB.createCourse(data);await syncPublicFromCloud();closeModal();toast("تم إضافة الكورس في قاعدة البيانات");return}catch(e){toast("تعذّر حفظ الكورس");return}
+    try{const newId=await window.FRAME_FB.createCourse(data);await syncPublicFromCloud();toast("تم إضافة الكورس — أضف أول درس الآن (YouTube / PDF / فيديو)");mediaForm(newId);return}catch(e){toast("تعذّر حفظ الكورس");return}
   }
   DB.courses.push({id:Date.now(),...data});save();closeModal();render()
 })}
@@ -1357,7 +1471,7 @@ function adminPage(){if(!preview&&!isCloudAdmin())return googleAccount();if(!gua
 const secs=[["overview","نظرة عامة"],["homeBuilder","الصفحة الرئيسية والودجات"],["branding","الهوية واللوجو والألوان"],["menus","القوائم والهيدر والفوتر"],["students","الطلاب وطلبات التسجيل"],["teachers","المدرسين"],["subjects","المواد والصفوف"],["courses","الكورسات والباقات"],["lessons","الدروس"],["enrollments","الاشتراكات"],["results","الواجبات والامتحانات"],["points","النقاط والصدارة"],["forum","المنتدى"],["sessions","الجلسات المباشرة"],["join","طلبات الانضمام"],["support","تذاكر الدعم"],["settings","إعدادات ونسخ احتياطي"]];
 let body="";
 if(adminSec==="overview")body=overviewCards([["طالب",DB.students.length],["مدرس",DB.teachers.length],["كورس",DB.courses.length],["اشتراك",DB.enrollments.length],["ودجت رئيسية",(SITE().widgets||[]).length],["تذكرة دعم",DB.support.filter(s=>s.status==="مفتوحة").length]])
-+`<div class="panel"><h3>إدارة المنصة</h3><p>${preview?"معاينة محلية":"الإدارة بحساب جوجل"}</p><div class="card-actions"><button class="btn" onclick="adminSec='teachers';render()">صور المدرسين</button><button class="btn" onclick="adminSec='courses';render()">الكورسات والباقات</button><button class="btn" onclick="adminSec='lessons';render()">الدروس والفيديوهات</button></div></div>`;
++`<div class="panel"><h3>إدارة المنصة</h3><p>${preview?"معاينة محلية":"الإدارة بحساب جوجل"}</p><div class="card-actions"><button class="btn" onclick="adminSec='teachers';render()">صور المدرسين</button><button class="btn" onclick="adminSec='courses';render()">الكورسات والباقات</button><button class="btn" onclick="adminSec='lessons';render()">الدروس والفيديوهات</button>${isCloudAdmin()?`<button class="btn green" id="seedBtn" onclick="seedCloudNow()">تعبئة محتوى تجريبي</button>`:""}</div></div>`;
 if(adminSec==="homeBuilder")body=renderHomeBuilder();
 if(adminSec==="branding")body=renderBrandingEditor();
 if(adminSec==="menus")body=renderMenusEditor();

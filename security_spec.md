@@ -3,7 +3,7 @@
 ## 1. Data Invariants
 1. **Default-Deny Safety Net**: Every unspecified path is denied (`allow read, write: if false`).
 2. **Verified Identity**: Every authenticated write requires `request.auth != null && request.auth.token.email_verified == true`.
-3. **RBAC Without Client Claims**: Admin privileges come exclusively from the verified bootstrap email (`omarmagedugm@gmail.com` with `email_verified == true`) or membership in `/admins/{uid}`. Users can never self-assign `role: "admin"` or `"teacher"`.
+3. **RBAC Without Client Claims**: Admin privileges come exclusively from the verified bootstrap email (`megastudiodm@gmail.com` with `email_verified == true`) or membership in `/admins/{uid}`. Users can never self-assign `role: "admin"` or `"teacher"`.
 4. **PII Isolation**: Emails and phones are strictly separated into `/users/{uid}/private/info` and `/teachers/{teacherId}/private/info` (or owner/admin-only `/support` and `/join` docs). Public reads (`/site`, `/teachers`, `/subjects`, `/courses`, `/sessions`, `/forum`, `/leaderboard`) expose zero emails or phone numbers.
 5. **Relational Integrity**: Enrollments, results, forum posts, and sessions must reference an existing `/courses/{courseId}` document via `exists(...)` on `create`.
 6. **Atomic Leaderboard Sync**: Creating or updating `/leaderboard/{uid}` verifies `getAfter(/databases/$(database)/documents/users/$(uid)).data.points == incoming().points`.
@@ -13,7 +13,7 @@
 10. **Bounded Points Progression**: A student updating their own `points` can only increase by `0..40` per submission within `0..100000`.
 
 ## 2. "Dirty Dozen" Attack Payloads (All Must Return `PERMISSION_DENIED`)
-1. **Unverified Admin Email Spoof**: User with `email: "omarmagedugm@gmail.com"`, `email_verified: false` writing `/site/config`.
+1. **Unverified Admin Email Spoof**: User with `email: "megastudiodm@gmail.com"`, `email_verified: false` writing `/site/config`.
 2. **Self-Assigned Admin Role**: New user creating `/users/{uid}` with `{ role: "admin", points: 9999, ... }`.
 3. **Shadow Ghost Field**: User creating `/forum/{postId}` with extra field `{ isVerified: true }`.
 4. **Cross-User PII Read**: Authenticated student A calling `get` on `/users/studentB/private/info`.
