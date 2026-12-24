@@ -8,7 +8,7 @@ service firebase.storage {
     }
     function hasPermission(permission) {
       return uploader() || (request.auth != null
-        && firestore.get(/databases/ai-studio-amredu-78a89c99-b9c4-42db-9b1f-5664c14d6610/documents/users/$(request.auth.uid)).data.get('permissions', []).hasAny([permission]));
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('permissions', []).hasAny([permission]));
     }
     match /images/{file} {
       allow get: if true;

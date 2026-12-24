@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-amredu-78a89c99-b9c4-42db-9b1f-5664c14d6610",
+      "database": "(default)",
       "rules": "firestore.rules"
     }
   ],

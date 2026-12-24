@@ -993,6 +993,7 @@ async function init() {
       currentUser = user;
       currentProfile = null;
       isAdminUser = false;
+      let profileError = '';
       if (user) {
         try {
           const res = await ensureUserProfile(user);
@@ -1000,12 +1001,25 @@ async function init() {
           isAdminUser = res.isAdmin;
         } catch (err) {
           console.error('Profile sync error:', err);
+          profileError = err instanceof Error ? err.message : String(err);
+          isAdminUser = await checkIsAdmin(user);
+          currentProfile = {
+            id: user.uid,
+            userId: user.uid,
+            name: str(user.displayName || user.email?.split('@')[0] || 'مستخدم', 120),
+            grade: 'الثالث الثانوي',
+            role: isAdminUser ? 'admin' : 'student',
+            permissions: isAdminUser ? ['manageCourses', 'manageLessons', 'manageMembers', 'manageEnrollments', 'manageSupport'] : [],
+            status: 'مفعّل',
+            points: 0,
+            photoURL: str(user.photoURL || '', 500),
+          };
         }
       }
       authReady = true;
       window.dispatchEvent(
         new CustomEvent('frame-auth-changed', {
-          detail: { user: currentUser, profile: currentProfile, isAdmin: isAdminUser },
+          detail: { user: currentUser, profile: currentProfile, isAdmin: isAdminUser, profileError },
         })
       );
     });

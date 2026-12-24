@@ -215,10 +215,15 @@ async function googleSignIn(){
     await window.FRAME_FB.signInWithGoogle();
     toast("تم تسجيل الدخول بحساب جوجل");
   }catch(e){
-    const msg=String(e&&e.message||"");
-    if(!msg.includes("popup-closed-by-user")&&!msg.includes("cancelled-popup-request")){
-      toast("تعذّر تسجيل الدخول بجوجل");
-    }
+    const code=String((e&&e.code)||"");
+    const msg=String((e&&e.message)||"");
+    if(code==="auth/popup-closed-by-user"||code==="auth/cancelled-popup-request"||msg.includes("popup-closed-by-user")||msg.includes("cancelled-popup-request"))return;
+    if(code==="auth/popup-blocked"||msg.includes("popup-blocked")){toast("المتصفح منع نافذة جوجل. اسمح بالنوافذ المنبثقة (Pop-ups) لهذا الموقع ثم أعد المحاولة");return}
+    if(code==="auth/unauthorized-domain"||msg.includes("unauthorized-domain")){toast("هذا النطاق غير مضاف في Authorized domains داخل Firebase Authentication");return}
+    if(code==="auth/operation-not-allowed"||msg.includes("operation-not-allowed")){toast("فعّل مزوّد Google من Firebase Console ← Authentication ← Sign-in method");return}
+    if(code==="auth/network-request-failed"||msg.includes("network-request-failed")){toast("تعذّر الاتصال بخدمة جوجل. تحقق من الإنترنت وأعد المحاولة");return}
+    console.error("Google Sign-In failed:",code,msg);
+    toast("تعذّر تسجيل الدخول بجوجل"+(code?" ("+code+")":""));
   }
 }
 async function logout(){
@@ -331,7 +336,7 @@ function subjectIcon(name){
   const symbol=subjectSymbols.get(String(name).trim()) || '<path d="M2 9l10-5 10 5-10 5ZM6 12v5q6 5 12 0v-5m4-3v8"/>';
   return `<svg class="subject-symbol" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${symbol}</svg>`;
 }
-const defaultStorageBucket="gen-lang-client-0026252792.firebasestorage.app";
+const defaultStorageBucket="frame-edu-42b9d.firebasestorage.app";
 function storageBaseUrl(){const b=(window.FRAME_FB&&window.FRAME_FB.storageBucket)||defaultStorageBucket;return `https://firebasestorage.googleapis.com/v0/b/${b}/o/`; }
 function mediaImage(src){
   return typeof src==="string" && (src.startsWith(storageBaseUrl()+"images%2F") || src.startsWith("data:image/jpeg;base64,"));
@@ -1574,6 +1579,7 @@ window.addEventListener("frame-auth-changed",async e=>{
   const d=e.detail||{};
   if(d.user&&d.profile){
     session={auth:"google",role:d.isAdmin?"admin":(d.profile.role||"student"),id:d.user.uid,name:d.profile.name||d.user.displayName||"مستخدم",grade:d.profile.grade||"الثالث الثانوي",points:d.profile.points||0,email:d.user.email||""};
+    if(d.profileError)toast("تم الدخول بجوجل لكن تعذّرت مزامنة الملف الشخصي مع قاعدة البيانات");
     await syncPublicFromCloud();
     await syncRoleFromCloud();
     if(view.name==="login"||view.name==="register")go(d.isAdmin?"admin":"student");
