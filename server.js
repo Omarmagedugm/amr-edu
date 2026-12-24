@@ -6,7 +6,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = Number(process.env.PORT) || 3000;
+// Keep the local preview URL stable while still allowing hosting platforms to
+// provide their own PORT value.
+const PORT = Number(process.env.PORT) || 4177;
 const HOST = '0.0.0.0';
 
 const ALLOWED_ASSETS = new Map([

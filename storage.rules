@@ -6,15 +6,19 @@ service firebase.storage {
         && (request.auth.token.email.lower() == 'megastudiodm@gmail.com'
           || ('mediaAdmin' in request.auth.token && request.auth.token.mediaAdmin == true));
     }
+    function hasPermission(permission) {
+      return uploader() || (request.auth != null
+        && firestore.get(/databases/ai-studio-amredu-78a89c99-b9c4-42db-9b1f-5664c14d6610/documents/users/$(request.auth.uid)).data.get('permissions', []).hasAny([permission]));
+    }
     match /images/{file} {
       allow get: if true;
-      allow create: if uploader() && request.resource.size <= 10 * 1024 * 1024
+      allow create: if hasPermission('manageCourses') && request.resource.size <= 10 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png|webp)');
-      allow delete: if uploader();
+      allow delete: if hasPermission('manageCourses');
     }
     match /videos/{file} {
-      allow get, delete: if uploader();
-      allow create: if uploader() && request.resource.size <= 1024 * 1024 * 1024
+      allow get, delete: if hasPermission('manageLessons');
+      allow create: if hasPermission('manageLessons') && request.resource.size <= 1024 * 1024 * 1024
         && request.resource.contentType.matches('video/(mp4|webm)');
     }
     match /pdfs/{file} {

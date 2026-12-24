@@ -135,6 +135,7 @@ if(!DB||!DB.courses||!DB.courses.length){DB=mkCourses(seed());ensureSite(DB);sav
 function isCloudReady(){return Boolean(window.FRAME_FB&&window.FRAME_FB.ready)}
 function isCloudUser(){return Boolean(session&&session.auth==="google"&&window.FRAME_FB&&window.FRAME_FB.user)}
 function isCloudAdmin(){return Boolean(session&&session.auth==="google"&&window.FRAME_FB&&window.FRAME_FB.isAdmin)}
+function hasPermission(permission){return isCloudAdmin()||Boolean(session&&session.auth==="google"&&window.FRAME_FB?.hasPermission?.(permission))}
 function coverTone(id){const s=String(id??"");let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;const m=Math.abs(h)%4;return m==1?"":m==2?"g":m==3?"p":"o"}
 function save(){if(!preview)return false;try{localStorage.setItem("frame_v1",JSON.stringify(DB));return true}catch(e){toast("المساحة التخزينية في المتصفح ممتلئة — جرّب صورة أصغر");return false}}
 function saveSite(silent){
@@ -267,7 +268,8 @@ async function syncRoleFromCloud(){
     if(Array.isArray(r.enrollments))DB.enrollments=r.enrollments;
     if(Array.isArray(r.results))DB.results=r.results;
     if(isCloudAdmin()){
-      DB.students=r.users.map(u=>({...u,phone:u.phone||"—"}));
+      DB.members=r.users.map(u=>({...u,phone:u.phone||"—",permissions:Array.isArray(u.permissions)?u.permissions:[]}));
+      DB.students=DB.members;
       DB.support=r.support;
       DB.join=r.join;
     }else{
@@ -391,7 +393,7 @@ async function playLesson(courseId,index){
   }catch{status.textContent="تعذّر فتح المحتوى. تحقق من الاتصال والاشتراك."}
 }
 function mediaForm(cid,index=-1,cover=false){
-  if(!isCloudAdmin()){toast("رفع الملفات متاح في لوحة إدارة الموقع بحساب جوجل");return}
+  if(!hasPermission(cover?"manageCourses":"manageLessons")){toast("لا تملك صلاحية نشر هذا المحتوى");return}
   const c=course(cid);if(!c)return;
   const l=c.lessons[index];
   const initKind=l?.mediaType||(l?.pdf?"pdf":"youtube");
@@ -465,7 +467,7 @@ function previewMedia(form){
   }
 }
 async function publishMedia(form){
-  if(!isCloudAdmin())return;
+  if(!hasPermission(form.elements.kind.value==="cover"?"manageCourses":"manageLessons"))return;
   const {kind,mediaFile,youtube,pdfUrl,lessonTitle}=form.elements;
   const cid=form.dataset.id,lesson=course(cid).lessons[Number(form.dataset.index)];
   const state=form.querySelector("[role=status]"),group=form.querySelector("fieldset");
@@ -837,7 +839,7 @@ async function saveTeacherEditor(form){
   if(!Object.keys(patch).length){toast("اختار صورة أو احذف الصورة الحالية");return}
   const cloud=!preview;
   if(cloud){
-    if(!isCloudAdmin()){toast("تعديل بيانات المدرس على المنصة متاح لأدمن جوجل فقط");return}
+    if(!hasPermission("manageCourses")){toast("لا تملك صلاحية تعديل بيانات المدرس");return}
     const group=form.querySelector("fieldset");
     group.disabled=true;
     try{
@@ -1043,7 +1045,7 @@ function addCourse(teacherId){
   formModal("إضافة كورس",[...(teacherId?[]:[["teacherChoice","المدرس",names]]),["description","وصف الكورس"],["start","تاريخ البداية (اختياري)"],["end","تاريخ النهاية (اختياري)"],["title","عنوان الكورس"],["subject","المادة"],["grade","الصف",GRADES],["price","السعر بالجنيه"],["pkg","الباقة",["اشتراك شهري","باقة 3 شهور","باقة الترم","محاضرة واحدة","تأسيس مجاني"]],["mandatory","النوع",["مرن","إلزامي"]]],async()=>{
   if(!fv("title").trim()||!fv("subject").trim()||!fv("price").trim()||!Number.isFinite(+fv("price"))||+fv("price")<0||+fv("price")>100000){toast("أدخل العنوان والمادة والسعر، واكتب 0 للمجاني");return}
   const data={teacherId:teacherId||DB.teachers[names.indexOf(fv("teacherChoice"))].id,subject:fv("subject"),grade:fv("grade"),price:+fv("price"),pkg:fv("pkg"),mandatory:fv("mandatory")==="إلزامي",title:fv("title"),desc:fv("description")||fv("title"),start:fv("start"),end:fv("end"),lessons:[]};
-  if(isCloudAdmin()){
+  if(hasPermission("manageCourses")){
     try{const newId=await window.FRAME_FB.createCourse(data);await syncPublicFromCloud();toast("تم إضافة الكورس — أضف أول درس الآن (YouTube / PDF / فيديو)");mediaForm(newId);return}catch(e){toast("تعذّر حفظ الكورس");return}
   }
   DB.courses.push({id:Date.now(),...data});save();closeModal();render()
@@ -1051,14 +1053,14 @@ function addCourse(teacherId){
 function addLesson(cid){formModal("إضافة درس",[["title","عنوان الدرس"]],async()=>{
   const c=course(cid);if(!c)return;
   const lessons=[...(c.lessons||[]),{id:Date.now(),title:fv("title"),parts:["شرح","تطبيق تفاعلي","تسليم واجب","امتحان"]}];
-  if(isCloudAdmin()){
+  if(hasPermission("manageLessons")){
     try{await window.FRAME_FB.updateCourseLessons(cid,lessons);await syncPublicFromCloud();closeModal();toast("تم إضافة الدرس");return}catch(e){toast("تعذّر حفظ الدرس");return}
   }
   c.lessons=lessons;save();closeModal();render()
 })}
 function addSession(courseIds){formModal("جلسة مباشرة",[["title","العنوان"],["when","الموعد"],["courseId","رقم الكورس",courseIds.map(String)]],async()=>{
   const data={courseId:fv("courseId"),title:fv("title"),when:fv("when")};
-  if(isCloudAdmin()){
+  if(hasPermission("manageCourses")){
     try{await window.FRAME_FB.createSession(data);await syncPublicFromCloud();closeModal();toast("تم إضافة الجلسة");return}catch(e){toast("تعذّر حفظ الجلسة");return}
   }
   DB.sessions.push({id:Date.now(),...data});save();closeModal();render()
@@ -1072,6 +1074,48 @@ async function setStatus(coll,id,status){
     }catch(e){toast("تعذّر تحديث الحالة");return}
   }
   const x=DB[coll].find(y=>y.id==id);if(x){x.status=status;save();render()}
+}
+
+const MEMBER_PERMISSION_LABELS={manageCourses:"إدارة الكورسات",manageLessons:"إدارة الدروس والفيديو",manageMembers:"إدارة الأعضاء",manageEnrollments:"تفعيل الاشتراكات",manageSupport:"إدارة الدعم"};
+const MEMBER_ROLE_LABELS={student:"طالب",teacher:"مدرس",admin:"أدمن"};
+function memberEditor(member={}){
+  const permissions=Array.isArray(member.permissions)?member.permissions:[];
+  return `<form class="member-editor" data-id="${esc(member.id||"")}" onsubmit="event.preventDefault();saveMemberAccess(this)">
+    <h2>${member.id?"تعديل صلاحيات العضو":"إضافة أدمن لعضو موجود"}</h2>
+    <p class="muted">لازم العضو يكون سجّل دخوله بجوجل مرة واحدة عشان يظهر حسابه في Firebase.</p>
+    <label>معرّف Google UID<input name="uid" required value="${esc(member.id||"")}" ${member.id?"readonly":""} placeholder="انسخ UID من قائمة الأعضاء"></label>
+    <label>الدور<select name="role">${Object.entries(MEMBER_ROLE_LABELS).map(([v,l])=>`<option value="${v}" ${member.role===v?"selected":""}>${l}</option>`).join("")}</select></label>
+    <label>الحالة<select name="status">${["مفعّل","قيد المراجعة","مرفوض"].map(v=>`<option ${member.status===v?"selected":""}>${v}</option>`).join("")}</select></label>
+    <fieldset><legend>الصلاحيات الإضافية</legend>${Object.entries(MEMBER_PERMISSION_LABELS).map(([v,l])=>`<label class="permission-check"><input type="checkbox" name="permission" value="${v}" ${permissions.includes(v)?"checked":""}> ${l}</label>`).join("")}</fieldset>
+    <button class="btn green">حفظ الصلاحيات</button> <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+  </form>`;
+}
+function editMemberAccess(id){
+  const member=(DB.members||DB.students||[]).find(x=>String(x.id)===String(id));
+  if(member)modal(memberEditor(member));
+}
+function addAdminMember(){modal(memberEditor({role:"admin",status:"مفعّل",permissions:Object.keys(MEMBER_PERMISSION_LABELS)}))}
+async function saveMemberAccess(form){
+  const id=form.elements.uid.value.trim();
+  const role=form.elements.role.value;
+  const status=form.elements.status.value;
+  const permissions=[...form.querySelectorAll('input[name="permission"]:checked')].map(x=>x.value);
+  if(!id){toast("أدخل Google UID");return}
+  if(id===session?.id&&role!=="admin"){toast("لا يمكن إزالة صلاحيات حسابك من الجلسة الحالية");return}
+  const member=(DB.members||DB.students||[]).find(x=>String(x.id)===id);
+  if(isCloudAdmin()){
+    try{await window.FRAME_FB.updateMemberAccess(id,{role,status,permissions});await syncRoleFromCloud();closeModal();toast("تم تحديث الدور والصلاحيات");return}catch(e){toast("تعذّر تحديث العضو. تأكد أن UID لحساب موجود");return}
+  }
+  if(!preview){toast("سجّل الدخول بحساب الأدمن أولاً");return}
+  if(!member){toast("في المعاينة اختر عضوًا موجودًا من القائمة");return}
+  Object.assign(member,{role,status,permissions});save();closeModal();render();toast("تم تحديث الصلاحيات محليًا");
+}
+function membersPage(){
+  const members=DB.members||DB.students||[];
+  return `<div class="panel members-panel"><div class="sec-head"><div><h2>الأعضاء والصلاحيات</h2><p class="sub">غيّر دور العضو أو امنحه صلاحيات محددة. إضافة الأدمن تتم لحساب Google موجود.</p></div><button class="btn green" onclick="addAdminMember()">+ إضافة أدمن</button></div>
+  <div class="tbl"><table><thead><tr><th>الاسم</th><th>UID</th><th>الدور</th><th>الحالة</th><th>الصلاحيات</th><th>إجراء</th></tr></thead><tbody>
+  ${members.map(m=>`<tr><td>${esc(m.name||"—")}</td><td dir="ltr"><code>${esc(m.id)}</code></td><td><span class="badge ${m.role==="admin"?"red":m.role==="teacher"?"grn":""}">${MEMBER_ROLE_LABELS[m.role]||m.role||"طالب"}</span></td><td>${esc(m.status||"—")}</td><td>${(m.permissions||[]).map(p=>esc(MEMBER_PERMISSION_LABELS[p]||p)).join("، ")||"بدون صلاحيات إضافية"}</td><td><button class="btn sm" data-member-id="${esc(m.id)}" onclick="editMemberAccess(this.dataset.memberId)">تعديل</button></td></tr>`).join("")||`<tr><td colspan="6">لا يوجد أعضاء. سجّل حسابًا بجوجل أولاً.</td></tr>`}
+  </tbody></table></div></div>`;
 }
 function gradeResult(id){formModal("تصحيح",[["score","الدرجة"]],async()=>{
   const score=+fv("score")||0;
@@ -1468,13 +1512,14 @@ function renderMenusEditor(){
   </div>`;
 }
 function adminPage(){if(!preview&&!isCloudAdmin())return googleAccount();if(!guard("admin"))return `<div class="wrap"><div class="panel"><h1>لوحة تحكم الأدمن</h1><p>الصفحة دي للأدمن بس.</p><button class="btn" onclick="demoLogin('admin')">دخول أدمن تجريبي</button></div></div>`;
-const secs=[["overview","نظرة عامة"],["homeBuilder","الصفحة الرئيسية والودجات"],["branding","الهوية واللوجو والألوان"],["menus","القوائم والهيدر والفوتر"],["students","الطلاب وطلبات التسجيل"],["teachers","المدرسين"],["subjects","المواد والصفوف"],["courses","الكورسات والباقات"],["lessons","الدروس"],["enrollments","الاشتراكات"],["results","الواجبات والامتحانات"],["points","النقاط والصدارة"],["forum","المنتدى"],["sessions","الجلسات المباشرة"],["join","طلبات الانضمام"],["support","تذاكر الدعم"],["settings","إعدادات ونسخ احتياطي"]];
+const secs=[["overview","نظرة عامة"],["homeBuilder","الصفحة الرئيسية والودجات"],["branding","الهوية واللوجو والألوان"],["menus","القوائم والهيدر والفوتر"],["members","الأعضاء والصلاحيات"],["students","الطلاب وطلبات التسجيل"],["teachers","المدرسين"],["subjects","المواد والصفوف"],["courses","الكورسات والباقات"],["lessons","الدروس"],["enrollments","الاشتراكات"],["results","الواجبات والامتحانات"],["points","النقاط والصدارة"],["forum","المنتدى"],["sessions","الجلسات المباشرة"],["join","طلبات الانضمام"],["support","تذاكر الدعم"],["settings","إعدادات ونسخ احتياطي"]];
 let body="";
 if(adminSec==="overview")body=overviewCards([["طالب",DB.students.length],["مدرس",DB.teachers.length],["كورس",DB.courses.length],["اشتراك",DB.enrollments.length],["ودجت رئيسية",(SITE().widgets||[]).length],["تذكرة دعم",DB.support.filter(s=>s.status==="مفتوحة").length]])
 +`<div class="panel"><h3>إدارة المنصة</h3><p>${preview?"معاينة محلية":"الإدارة بحساب جوجل"}</p><div class="card-actions"><button class="btn" onclick="adminSec='teachers';render()">صور المدرسين</button><button class="btn" onclick="adminSec='courses';render()">الكورسات والباقات</button><button class="btn" onclick="adminSec='lessons';render()">الدروس والفيديوهات</button>${isCloudAdmin()?`<button class="btn green" id="seedBtn" onclick="seedCloudNow()">تعبئة محتوى تجريبي</button>`:""}</div></div>`;
 if(adminSec==="homeBuilder")body=renderHomeBuilder();
 if(adminSec==="branding")body=renderBrandingEditor();
 if(adminSec==="menus")body=renderMenusEditor();
+if(adminSec==="members")body=membersPage();
 if(adminSec==="students")body=crudTable("الطلاب وطلبات التسجيل",DB.students,[["الاسم",r=>r.name],["الصف",r=>r.grade],["الحالة",r=>r.status],["النقاط",r=>r.points||0]],null,"students")
 +DB.students.filter(s=>s.status!=="مفعّل").map(s=>`<div class="panel">${esc(s.name)} — ${esc(s.status)} <button class="btn green sm" onclick="setStatus('students','${esc(s.id)}','مفعّل')">قبول وتفعيل</button> <button class="btn red sm" onclick="setStatus('students','${esc(s.id)}','مرفوض')">رفض</button></div>`).join("");
 if(adminSec==="teachers")body=crudTable("المدرسين",DB.teachers,[["الاسم",r=>r.name],["المادة",r=>r.subject],["الصفوف",r=>(r.grades||[]).join("، ")]],"addTeacher()","teachers");
@@ -1497,8 +1542,8 @@ if(adminSec==="settings")body=`<div class="panel editor-form"><h2>الإعداد
 <label class="btn ghost" style="margin:0;cursor:pointer">⬆ استيراد نسخة احتياطية<input type="file" accept="application/json" style="display:none" onchange="importBackup(this)"></label>
 <button class="btn red" onclick="localStorage.removeItem('frame_v1');localStorage.removeItem('noor_v1');location.reload()">إعادة ضبط المصنع (محلي)</button></div></div>`;
 return `<div class="wrap"><h1>لوحة تحكم الأدمن</h1><div class="admin"><aside class="side">${secs.filter(s=>preview||!["settings","sessions"].includes(s[0])).map(s=>`<button class="${adminSec===s[0]?"on":""}" onclick="adminSec='${s[0]}';render()">${s[1]}</button>`).join("")}</aside><div>${body}</div></div></div>`}
-function teacherPanel(){if(!preview)return googleAccount();if(!guard("teacher"))return `<div class="wrap"><div class="panel"><h1>لوحة تحكم المدرس</h1><p>الصفحة دي للمدرسين بس، وكل مدرس يشوف محتواه فقط.</p><button class="btn" onclick="demoLogin('teacher')">دخول مدرس تجريبي</button></div></div>`;
-const me=teacher(session.id),myCourses=DB.courses.filter(c=>c.teacherId==me.id),myIds=myCourses.map(c=>c.id);
+function teacherPanel(){if(!preview&&!isCloudUser())return googleAccount();if(!guard("teacher"))return `<div class="wrap"><div class="panel"><h1>لوحة تحكم المدرس</h1><p>الصفحة دي للمدرسين بس، وكل مدرس يشوف محتواه فقط.</p><button class="btn" onclick="demoLogin('teacher')">دخول مدرس تجريبي</button></div></div>`;
+const me=teacher(session.id)||DB.teachers.find(t=>String(t.userId)===String(session.id))||{id:session.id,name:session.name,subject:"",bio:"",grades:[],tracks:[]},myCourses=DB.courses.filter(c=>c.teacherId==me.id),myIds=myCourses.map(c=>c.id);
 const myEnroll=DB.enrollments.filter(e=>myIds.includes(e.courseId));
 const myStudents=[...new Set(myEnroll.map(e=>e.studentId))].map(student).filter(Boolean);
 const myResults=DB.results.filter(r=>myIds.includes(r.courseId));
@@ -1518,7 +1563,8 @@ return `<div class="wrap"><h1>لوحة تحكم المدرس — ${esc(me.name)}
 function footer(){const b=SITE().branding,m=SITE().menus;
 return `<footer><div class="wrap foot-grid"><div><a class="logo" href="#" onclick="go('home');return false">${renderLogoMark(true)}<span class="logo-text">${esc(b.name)}<small>${esc(b.tagline)}</small></span></a><p>${esc(m.footerDesc||"")}</p><p>${esc(m.footerCopyright||"")}</p></div>
 <div><h4>${esc(m.footerPagesTitle||"الصفحات")}</h4>${(m.footerPages||[]).map(l=>`<p>${navLinkHtml(l.label,l.target,l.url)}</p>`).join("")}</div>
-<div><h4>${esc(m.footerSocialTitle||"تابعنا")}</h4>${(m.footerSocial||[]).filter(s=>preview||safeUrl(s.url)).map(s=>{const u=safeUrl(s.url);return `<p>${u?`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(s.label)}</a>`:`<a href="#" onclick="toast('روابط السوشيال تجريبية');return false">${esc(s.label)}</a>`}</p>`}).join("")}</div></div></footer>`}
+<div><h4>${esc(m.footerSocialTitle||"تابعنا")}</h4>${(m.footerSocial||[]).filter(s=>preview||safeUrl(s.url)).map(s=>{const u=safeUrl(s.url);return `<p>${u?`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(s.label)}</a>`:`<a href="#" onclick="toast('روابط السوشيال تجريبية');return false">${esc(s.label)}</a>`}</p>`}).join("")}</div></div><nav class="mobile-nav" aria-label="التنقل السريع">
+<button class="mobile-nav-active" onclick="go('home')"><span>⌂</span><small>الرئيسية</small></button><button onclick="openCatalog()"><span>⌘</span><small>الكورسات</small></button><button onclick="openCatalog(true)"><span>♡</span><small>المفضلة</small></button><button onclick="${session?'go(\'student\')':'go(\'login\')'}"><span>◎</span><small>حسابي</small></button></nav></footer>`}
 function render(){document.body.classList.toggle("dark",dark);applySiteTheme();
 const pages={home:()=>home(),courses:()=>coursesPage(),teacher:()=>teacherPage(view.id),subject:()=>subjectPage(view.id),course:()=>coursePage(view.id),login:loginPage,register:registerPage,join:joinPage,student:studentPage,admin:adminPage,teacherPanel:teacherPanel};
 $("#app").innerHTML=header()+(pages[view.name]||home)()+footer()}
@@ -1527,7 +1573,7 @@ window.addEventListener("frame-fb-ready",()=>{syncPublicFromCloud()});
 window.addEventListener("frame-auth-changed",async e=>{
   const d=e.detail||{};
   if(d.user&&d.profile){
-    session={auth:"google",role:d.isAdmin?"admin":"student",id:d.user.uid,name:d.profile.name||d.user.displayName||"مستخدم",grade:d.profile.grade||"الثالث الثانوي",points:d.profile.points||0,email:d.user.email||""};
+    session={auth:"google",role:d.isAdmin?"admin":(d.profile.role||"student"),id:d.user.uid,name:d.profile.name||d.user.displayName||"مستخدم",grade:d.profile.grade||"الثالث الثانوي",points:d.profile.points||0,email:d.user.email||""};
     await syncPublicFromCloud();
     await syncRoleFromCloud();
     if(view.name==="login"||view.name==="register")go(d.isAdmin?"admin":"student");

@@ -134,6 +134,10 @@ async function checkIsAdmin(user) {
   }
 }
 
+function hasPermission(permission) {
+  return isAdminUser || Array.isArray(currentProfile?.permissions) && currentProfile.permissions.includes(permission);
+}
+
 async function ensureUserProfile(user) {
   const uid = user.uid;
   const userRef = doc(db, 'users', uid);
@@ -155,6 +159,7 @@ async function ensureUserProfile(user) {
       name: str(user.displayName || user.email?.split('@')[0] || 'طالب جديد', 120),
       grade: 'الثالث الثانوي',
       role: adminFlag ? 'admin' : 'student',
+      permissions: adminFlag ? ['manageCourses', 'manageLessons', 'manageMembers', 'manageEnrollments', 'manageSupport'] : [],
       status: 'مفعّل',
       points: 0,
       photoURL: str(user.photoURL || '', 500),
@@ -621,7 +626,7 @@ async function submitJoin(payload) {
 
 // The public course document contains only lesson names and IDs.
 async function uploadMedia(file, kind, progress) {
-  if (!isAdminUser) throw new Error('Admin required');
+  if (!hasPermission(kind === 'videos' ? 'manageLessons' : 'manageCourses')) throw new Error('Permission required');
   const target = ref(storage, kind + '/' + crypto.randomUUID());
   const task = uploadBytesResumable(target, file, { contentType: file.type });
   await new Promise((resolve, reject) => task.on('state_changed',
@@ -630,7 +635,7 @@ async function uploadMedia(file, kind, progress) {
 }
 
 async function saveLesson(courseId, title, source, lessonId) {
-  if (!isAdminUser) throw new Error('Admin required');
+  if (!hasPermission('manageLessons')) throw new Error('Permission required');
   const parent = doc(db, 'courses', String(courseId));
   const id = lessonId || crypto.randomUUID();
   const isPdf = source && source.kind === 'pdf';
@@ -656,7 +661,7 @@ async function readLesson(cid, id) {
   return (await getDocFromServer(doc(db,'courses',String(cid),'media',String(id)))).data();
 }
 async function saveCourseCover(cid, coverImage) {
-  if (!isAdminUser) throw new Error('Admin required');
+  if (!hasPermission('manageCourses')) throw new Error('Permission required');
   await updateDoc(doc(db,'courses',String(cid)), { coverImage, updatedAt:serverTimestamp() });
 }
 async function requestEnrollment(courseId, contact, reference) {
@@ -667,7 +672,7 @@ async function requestEnrollment(courseId, contact, reference) {
   return {id,...rec};
 }
 async function reviewEnrollment(id, approve) {
-  if (!isAdminUser) throw new Error('Admin required');
+  if (!hasPermission('manageEnrollments')) throw new Error('Permission required');
   const pending=doc(db,'requests',id);
   await runTransaction(db,async tx=>{
     const r=(await tx.get(pending)).data();
@@ -678,7 +683,7 @@ async function reviewEnrollment(id, approve) {
   });
 }
 async function updateTeacherImages(id, images) {
-  if (!db || !isAdminUser) throw new Error('Admin required');
+  if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
   const changes = { updatedAt: serverTimestamp() };
   for (const key of ['profileImage', 'coverImage']) {
     if (typeof images[key] === 'string') changes[key] = images[key];
@@ -687,7 +692,7 @@ async function updateTeacherImages(id, images) {
 }
 
 async function createTeacher(data) {
-  if (!db || !isAdminUser) throw new Error('Admin required');
+  if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
   const id = `t_${Date.now()}`;
   try {
     await setDoc(doc(db, 'teachers', id), {
@@ -711,7 +716,7 @@ async function createTeacher(data) {
 }
 
 async function createSubject(data) {
-  if (!db || !isAdminUser) throw new Error('Admin required');
+  if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
   const id = `s_${Date.now()}`;
   try {
     await setDoc(doc(db, 'subjects', id), {
@@ -727,7 +732,7 @@ async function createSubject(data) {
 }
 
 async function createCourse(data) {
-  if (!db || !isAdminUser) throw new Error('Admin required');
+  if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
   const id = `c_${Date.now()}`;
   try {
     await setDoc(doc(db, 'courses', id), {
@@ -752,7 +757,7 @@ async function createCourse(data) {
 }
 
 async function updateCourseLessons(courseId, lessons) {
-  if (!db || !isAdminUser) throw new Error('Admin required');
+  if (!db || !hasPermission('manageLessons')) throw new Error('Permission required');
   try {
     await updateDoc(doc(db, 'courses', String(courseId)), {
       lessons: Array.isArray(lessons) ? lessons.slice(0, 50) : [],
@@ -765,7 +770,7 @@ async function updateCourseLessons(courseId, lessons) {
 }
 
 async function createSession(data) {
-  if (!db || !isAdminUser) throw new Error('Admin required');
+  if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
   const id = `ses_${Date.now()}`;
   try {
     await setDoc(doc(db, 'sessions', id), {
@@ -807,6 +812,39 @@ async function updateUserStatus(uid, status) {
     return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+const MEMBER_ROLES = ['student', 'teacher', 'admin'];
+const MEMBER_PERMISSIONS = [
+  'manageCourses', 'manageLessons', 'manageMembers', 'manageEnrollments', 'manageSupport',
+];
+
+async function updateMemberAccess(uid, { role, status, permissions = [] } = {}) {
+  if (!db || !isAdminUser) throw new Error('Admin required');
+  const memberId = str(uid, 128).trim();
+  const cleanRole = MEMBER_ROLES.includes(role) ? role : 'student';
+  const cleanStatus = ['مفعّل', 'قيد المراجعة', 'مرفوض'].includes(status) ? status : 'مفعّل';
+  const cleanPermissions = [...new Set(permissions.filter((p) => MEMBER_PERMISSIONS.includes(p)))];
+  if (!memberId) throw new Error('Member id required');
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', memberId), {
+      role: cleanRole,
+      status: cleanStatus,
+      permissions: cleanPermissions,
+      updatedAt: serverTimestamp(),
+    });
+    const adminRef = doc(db, 'admins', memberId);
+    if (cleanRole === 'admin') {
+      batch.set(adminRef, { uid: memberId, permissions: cleanPermissions, createdAt: serverTimestamp() }, { merge: true });
+    } else {
+      batch.delete(adminRef);
+    }
+    await batch.commit();
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${memberId}`);
   }
 }
 
@@ -914,6 +952,7 @@ async function init() {
       get isAdmin() {
         return isAdminUser;
       },
+      hasPermission,
       get storageBucket() {
         return activeStorageBucket;
       },
@@ -942,6 +981,7 @@ async function init() {
       createSession,
       deleteDocument,
       updateUserStatus,
+      updateMemberAccess,
       updateOwnProfile,
       gradeResultDoc,
       updateDocStatus,

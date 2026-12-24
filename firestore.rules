@@ -45,6 +45,11 @@ service cloud.firestore {
       );
     }
 
+    function hasPermission(permission) {
+      return isAdmin() || (isVerified()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('permissions', []).hasAny([permission]));
+    }
+
     function isNonEmptyStr(v, maxLen) {
       return v is string && v.size() >= 1 && v.size() <= maxLen;
     }
@@ -57,11 +62,17 @@ service cloud.firestore {
       return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
     }
 
+    function isValidPermissionList(value) {
+      return value is list && value.size() <= 12
+        && (value.size() == 0 || value[0] in ['manageCourses', 'manageLessons', 'manageMembers', 'manageEnrollments', 'manageSupport']);
+    }
+
     // ===== Validation Blueprints =====
     function isValidAdmin(data, uid) {
       return data.keys().hasAll(['uid', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'permissions', 'createdAt'])
         && data.uid is string && isValidId(data.uid) && data.uid == uid
+        && isValidPermissionList(data.get('permissions', []))
         && data.createdAt is timestamp;
     }
 
@@ -155,7 +166,7 @@ service cloud.firestore {
 
     function isValidUserProfile(data, uid) {
       return data.keys().hasAll(['userId', 'name', 'grade', 'role', 'status', 'points', 'photoURL', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'name', 'grade', 'role', 'status', 'points', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'name', 'grade', 'role', 'status', 'points', 'photoURL', 'permissions', 'createdAt', 'updatedAt'])
         && data.userId is string && isValidId(data.userId) && data.userId == uid
         && isNonEmptyStr(data.name, 120)
         && isBoundedStr(data.grade, 80)
@@ -163,6 +174,7 @@ service cloud.firestore {
         && data.status in ['مفعّل', 'قيد المراجعة', 'مرفوض']
         && data.points is number && data.points >= 0 && data.points <= 100000
         && isBoundedStr(data.photoURL, 500)
+        && isValidPermissionList(data.get('permissions', []))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -245,7 +257,10 @@ service cloud.firestore {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(uid) && isAdmin() && isValidAdmin(incoming(), uid) && incoming().createdAt == request.time;
-      allow update: if false;
+      allow update: if isValidId(uid) && isAdmin() && isValidAdmin(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['permissions']);
       allow delete: if isValidId(uid) && isAdmin();
     }
 
@@ -264,13 +279,13 @@ service cloud.firestore {
     match /teachers/{teacherId} {
       allow get: if isValidId(teacherId);
       allow list: if true;
-      allow create: if isValidId(teacherId) && isAdmin() && isValidTeacher(incoming())
+      allow create: if isValidId(teacherId) && hasPermission('manageCourses') && isValidTeacher(incoming())
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isValidId(teacherId) && isAdmin() && isValidTeacher(incoming())
+      allow update: if isValidId(teacherId) && hasPermission('manageCourses') && isValidTeacher(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subject', 'grades', 'tracks', 'bio', 'profileImage', 'coverImage', 'updatedAt']);
-      allow delete: if isValidId(teacherId) && isAdmin();
+      allow delete: if isValidId(teacherId) && hasPermission('manageCourses');
 
       match /private/{infoId} {
         allow get: if isValidId(teacherId) && isValidId(infoId) && isAdmin();
@@ -289,13 +304,13 @@ service cloud.firestore {
     match /subjects/{subjectId} {
       allow get: if isValidId(subjectId);
       allow list: if true;
-      allow create: if isValidId(subjectId) && isAdmin() && isValidSubject(incoming())
+      allow create: if isValidId(subjectId) && hasPermission('manageCourses') && isValidSubject(incoming())
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isValidId(subjectId) && isAdmin() && isValidSubject(incoming())
+      allow update: if isValidId(subjectId) && hasPermission('manageCourses') && isValidSubject(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'grade', 'updatedAt']);
-      allow delete: if isValidId(subjectId) && isAdmin();
+      allow delete: if isValidId(subjectId) && hasPermission('manageCourses');
     }
 
     // ===== Courses =====
@@ -303,7 +318,7 @@ service cloud.firestore {
       allow get: if isAdmin() || (isVerified()
         && exists(/databases/$(database)/documents/courses/$(courseId))
         && exists(/databases/$(database)/documents/enrollments/$(request.auth.uid + '_' + courseId)));
-      allow create, update: if isAdmin() && isValidId(lessonId)
+      allow create, update: if hasPermission('manageLessons') && isValidId(lessonId)
         && incoming().keys().hasOnly(['kind', 'value'])
         && ((incoming().kind == 'youtube' && incoming().value.matches('[a-zA-Z0-9_-]{11}'))
           || (incoming().kind == 'storage' && isBoundedStr(incoming().value, 2048)
@@ -311,33 +326,33 @@ service cloud.firestore {
           || (incoming().kind == 'pdf' && isBoundedStr(incoming().value, 2048)
             && (incoming().value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/gen-lang-client-0026252792[.]firebasestorage[.]app/o/pdfs%2F.*')
               || incoming().value.matches('https://.*'))));
-      allow delete: if isAdmin();
+      allow delete: if hasPermission('manageLessons');
     }
 
     match /courses/{courseId} {
       allow get: if isValidId(courseId);
       allow list: if true;
-      allow create: if isValidId(courseId) && isAdmin() && isValidCourse(incoming())
+      allow create: if isValidId(courseId) && hasPermission('manageCourses') && isValidCourse(incoming())
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/teachers/$(incoming().teacherId));
-      allow update: if isValidId(courseId) && isAdmin() && isValidCourse(incoming())
+      allow update: if isValidId(courseId) && hasPermission('manageCourses') && isValidCourse(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['coverImage', 'teacherId', 'subject', 'grade', 'price', 'pkg', 'mandatory', 'title', 'desc', 'start', 'end', 'lessons', 'updatedAt']);
-      allow delete: if isValidId(courseId) && isAdmin();
+      allow delete: if isValidId(courseId) && hasPermission('manageCourses');
     }
 
     // ===== Live Sessions =====
     match /sessions/{sessionId} {
       allow get: if isValidId(sessionId);
       allow list: if true;
-      allow create: if isValidId(sessionId) && isAdmin() && isValidLiveSession(incoming())
+      allow create: if isValidId(sessionId) && hasPermission('manageCourses') && isValidLiveSession(incoming())
         && incoming().createdAt == request.time
         && exists(/databases/$(database)/documents/courses/$(incoming().courseId));
-      allow update: if isValidId(sessionId) && isAdmin() && isValidLiveSession(incoming())
+      allow update: if isValidId(sessionId) && hasPermission('manageCourses') && isValidLiveSession(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['courseId', 'title', 'when']);
-      allow delete: if isValidId(sessionId) && isAdmin();
+      allow delete: if isValidId(sessionId) && hasPermission('manageCourses');
     }
 
     // ===== Forum Q&A =====
@@ -376,7 +391,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'grade', 'role', 'status', 'points', 'photoURL', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'grade', 'role', 'status', 'points', 'photoURL', 'permissions', 'updatedAt'])) ||
           (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'grade', 'photoURL', 'updatedAt'])) ||
           (isOwner(uid)
             && incoming().points >= existing().points
