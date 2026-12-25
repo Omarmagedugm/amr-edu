@@ -125,17 +125,70 @@ function ensureSite(db){
 }
 const preview=["localhost","127.0.0.1"].includes(location.hostname)&&new URLSearchParams(location.search).get("preview")==="interactive";
 let DB;
+const PUB_CACHE_KEY="frame_pub_cache_v1";
+const PUB_CACHE_TTL=24*60*60*1000;
+function readPublicCache(){
+  if(preview)return null;
+  try{
+    const raw=localStorage.getItem(PUB_CACHE_KEY);if(!raw)return null;
+    const obj=JSON.parse(raw);
+    if(!obj||typeof obj!=="object"||Date.now()-(Number(obj.ts)||0)>PUB_CACHE_TTL)return null;
+    return obj;
+  }catch{return null}
+}
+function writePublicCache(){
+  if(preview)return;
+  try{
+    const payload=JSON.stringify({ts:Date.now(),site:DB.site,teachers:DB.teachers,subjects:DB.subjects,courses:DB.courses});
+    if(payload.length<=450000)localStorage.setItem(PUB_CACHE_KEY,payload);
+  }catch{}
+}
+let cachedBootHasData=false;
 if(preview){
 try{DB=JSON.parse(localStorage.getItem("frame_v1")||localStorage.getItem("noor_v1"))||null}catch(e){DB=null}
 if(DB&&DB.settings&&!DB.site)DB.settings.name="فريم";
 if(!DB||!DB.courses||!DB.courses.length){DB=mkCourses(seed());ensureSite(DB);save()}else{ensureSite(DB);save()}
 }else{
-  DB=ensureSite({teachers:[],students:[],subjects:[],courses:[],results:[],forum:[],sessions:[],support:[],join:[],enrollments:[]});
+  const cached=readPublicCache();
+  DB=ensureSite({
+    site:cached?.site||undefined,
+    teachers:Array.isArray(cached?.teachers)?cached.teachers:[],
+    students:[],
+    subjects:Array.isArray(cached?.subjects)?cached.subjects:[],
+    courses:Array.isArray(cached?.courses)?cached.courses:[],
+    results:[],forum:[],sessions:[],support:[],join:[],enrollments:[],leaderboard:[],requests:[]
+  });
+  cachedBootHasData=Boolean(cached&&(DB.teachers.length||DB.courses.length||DB.subjects.length));
 }
 function isCloudReady(){return Boolean(window.FRAME_FB&&window.FRAME_FB.ready)}
 function isCloudUser(){return Boolean(session&&session.auth==="google"&&window.FRAME_FB&&window.FRAME_FB.user)}
 function isCloudAdmin(){return Boolean(session&&session.auth==="google"&&window.FRAME_FB&&window.FRAME_FB.isAdmin)}
 function hasPermission(permission){return isCloudAdmin()||Boolean(session&&session.auth==="google"&&window.FRAME_FB?.hasPermission?.(permission))}
+let fbImportPromise=null;
+function ensureCloudReady(){
+  if(preview)return Promise.resolve(false);
+  if(isCloudReady())return Promise.resolve(true);
+  if(!fbImportPromise){
+    fbImportPromise=new Promise((resolve)=>{
+      const done=()=>resolve(isCloudReady());
+      window.addEventListener("frame-fb-ready",done,{once:true});
+      import("./firebase-client.js").catch(()=>{
+        fbImportPromise=null;
+        if(!cloudState.loaded){cloudState.failed=true;render()}
+        resolve(false);
+      });
+    });
+  }
+  return fbImportPromise;
+}
+function hasSavedFirebaseAuth(){
+  try{
+    for(let i=0;i<localStorage.length;i++){
+      if(String(localStorage.key(i)||"").startsWith("firebase:authUser:"))return true;
+    }
+  }catch{}
+  return false;
+}
 function coverTone(id){const s=String(id??"");let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;const m=Math.abs(h)%4;return m==1?"":m==2?"g":m==3?"p":"o"}
 function save(){if(!preview)return false;try{localStorage.setItem("frame_v1",JSON.stringify(DB));return true}catch(e){toast("المساحة التخزينية في المتصفح ممتلئة — جرّب صورة أصغر");return false}}
 function saveSite(silent){
@@ -147,7 +200,12 @@ function saveSite(silent){
 }
 let session=preview&&JSON.parse(localStorage.getItem("frame_session")||localStorage.getItem("noor_session")||"null");
 if(session&&session.auth==="google")session=null;
-let view={name:"home"},filters={grade:"",track:"",sgrade:"الثالث الثانوي",cgrade:"",cq:""},adminSec="overview",teacherSec="overview",courseTab="about",builderSub="widgets",dark=localStorage.getItem("frame_dark")==="1",cloudState={loaded:false,hasCloudData:false};
+let view={name:"home"},filters={grade:"",track:"",sgrade:"الثالث الثانوي",cgrade:"",cq:""},adminSec="overview",teacherSec="overview",courseTab="about",builderSub="widgets",authTab="login",payFilter="pending_verification",dark=localStorage.getItem("frame_dark")==="1",cloudState={loaded:cachedBootHasData,hasCloudData:cachedBootHasData};
+let paymentSettingsState=null,paymentSettingsLoaded=false,checkoutState={courseId:null,method:null,file:null,previewUrl:"",submitting:false};
+const DEFAULT_PAY_SETTINGS={instapayEnabled:false,instapayIpa:"",instapayPhone:"",walletEnabled:false,walletNumbers:[],fawryEnabled:false,fawryCodeOrPhone:"",fawryInstructions:""};
+const PAY_WALLET_PRESETS=["فودافون كاش","اتصالات كاش","أورنج كاش","وي باي","محفظة بنكية"];
+const PAY_METHOD_META={instapay:{label:"InstaPay",cls:"pm-instapay"},wallet:{label:"محفظة إلكترونية",cls:"pm-wallet"},fawry:{label:"فوري",cls:"pm-fawry"}};
+const PAY_STATUS_META={pending_verification:{label:"قيد المراجعة",cls:"ps-pending"},paid:{label:"مدفوع ومؤكّد",cls:"ps-paid"},rejected:{label:"مرفوض",cls:"ps-rejected"}};
 const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const safeHex=(c,fb)=>/^#[0-9a-fA-F]{3,8}$/.test(String(c||"").trim())?String(c).trim():fb;
 function safeUrl(u){const v=String(u||"").trim();if(!v)return"";if(v.startsWith("/")||v.startsWith("#"))return v;try{const p=new URL(v);return["https:","http:","mailto:","tel:"].includes(p.protocol)?v:""}catch(e){return""}}
@@ -190,7 +248,7 @@ function applySiteTheme(){
 function renderLogoMark(forFooter){
   const b=SITE().branding,src=safeLogoSrc(b.logo);
   if(forFooter&&!b.footerUseLogo)return `<span class="logo-mark">${esc(b.footerEmoji||"📚")}</span>`;
-  if(src)return `<span class="logo-mark header-logo-mark ${b.logoShape==="rounded"?"shape-rounded":""}"><img src="${esc(src)}" alt="${esc(b.name)}"></span>`;
+  if(src)return `<span class="logo-mark header-logo-mark ${b.logoShape==="rounded"?"shape-rounded":""}"><img src="${esc(src)}" alt="${esc(b.name)}" decoding="async" fetchpriority="high"></span>`;
   return `<span class="logo-mark">${esc(b.footerEmoji||"📚")}</span>`;
 }
 function header(){const u=session,b=SITE().branding,ann=b.announcement||{},hLinks=(SITE().menus.header||[]).filter(l=>l.enabled!==false);
@@ -209,8 +267,26 @@ ${u.role==="student"?`<button class="btn green sm" onclick="go('student')">حس�
 `}
 </div></header>`}
 function toggleDark(){dark=!dark;localStorage.setItem("frame_dark",dark?"1":"0");render()}
+function authErrorMessage(e){
+  const code=String((e&&e.code)||"");
+  const msg=String((e&&e.message)||"");
+  if(code==="auth/email-already-in-use"||msg.includes("email-already-in-use"))return "هذا البريد الإلكتروني مسجّل بالفعل — جرّب تسجيل الدخول";
+  if(code==="auth/invalid-credential"||code==="auth/wrong-password"||code==="auth/user-not-found"||msg.includes("invalid-credential"))return "البريد الإلكتروني أو كلمة المرور غير صحيحة";
+  if(code==="auth/weak-password"||msg.includes("weak-password"))return "كلمة المرور ضعيفة — استخدم 6 أحرف على الأقل";
+  if(code==="auth/invalid-email"||msg.includes("invalid-email"))return "صيغة البريد الإلكتروني غير صحيحة";
+  if(code==="auth/too-many-requests"||msg.includes("too-many-requests"))return "محاولات كثيرة متتالية — انتظر قليلًا ثم أعد المحاولة";
+  if(code==="auth/popup-blocked"||msg.includes("popup-blocked"))return "المتصفح منع نافذة جوجل. اسمح بالنوافذ المنبثقة لهذا الموقع ثم أعد المحاولة";
+  if(code==="auth/unauthorized-domain"||msg.includes("unauthorized-domain"))return "هذا النطاق غير مضاف في Authorized domains داخل Firebase Authentication";
+  if(code==="auth/operation-not-allowed"||msg.includes("operation-not-allowed"))return "فعّل طريقة تسجيل الدخول (Email/Password أو Google) من Firebase Console ← Authentication ← Sign-in method";
+  if(code==="auth/network-request-failed"||msg.includes("network-request-failed"))return "تعذّر الاتصال بخدمة الحسابات. تحقق من الإنترنت وأعد المحاولة";
+  return "";
+}
 async function googleSignIn(){
-  if(!isCloudReady()){toast("جاري تحميل خدمة جوجل، جرّب بعد ثانية");return}
+  if(!isCloudReady()){
+    toast("جاري تجهيز خدمة الحسابات…");
+    const ok=await ensureCloudReady();
+    if(!ok){toast("تعذّر تحميل خدمة الحسابات، حاول مرة أخرى");return}
+  }
   try{
     await window.FRAME_FB.signInWithGoogle();
     toast("تم تسجيل الدخول بحساب جوجل");
@@ -218,13 +294,73 @@ async function googleSignIn(){
     const code=String((e&&e.code)||"");
     const msg=String((e&&e.message)||"");
     if(code==="auth/popup-closed-by-user"||code==="auth/cancelled-popup-request"||msg.includes("popup-closed-by-user")||msg.includes("cancelled-popup-request"))return;
-    if(code==="auth/popup-blocked"||msg.includes("popup-blocked")){toast("المتصفح منع نافذة جوجل. اسمح بالنوافذ المنبثقة (Pop-ups) لهذا الموقع ثم أعد المحاولة");return}
-    if(code==="auth/unauthorized-domain"||msg.includes("unauthorized-domain")){toast("هذا النطاق غير مضاف في Authorized domains داخل Firebase Authentication");return}
-    if(code==="auth/operation-not-allowed"||msg.includes("operation-not-allowed")){toast("فعّل مزوّد Google من Firebase Console ← Authentication ← Sign-in method");return}
-    if(code==="auth/network-request-failed"||msg.includes("network-request-failed")){toast("تعذّر الاتصال بخدمة جوجل. تحقق من الإنترنت وأعد المحاولة");return}
+    const friendly=authErrorMessage(e);
+    if(friendly){toast(friendly);return}
     console.error("Google Sign-In failed:",code,msg);
     toast("تعذّر تسجيل الدخول بجوجل"+(code?" ("+code+")":""));
   }
+}
+async function submitEmailLogin(form){
+  const email=form.elements.email.value.trim();
+  const password=form.elements.password.value;
+  const st=form.querySelector(".auth-status");
+  if(!email||!password){if(st){st.className="auth-status";st.textContent="أدخل البريد الإلكتروني وكلمة المرور"}return}
+  const btn=form.querySelector("button[type=submit]");if(btn)btn.disabled=true;
+  if(st){st.className="auth-status ok";st.textContent="جاري تسجيل الدخول…"}
+  try{
+    if(!isCloudReady()){const ok=await ensureCloudReady();if(!ok)throw new Error("تعذّر الاتصال بالخدمة")}
+    await window.FRAME_FB.signInWithEmail(email,password);
+    toast("تم تسجيل الدخول بنجاح");
+  }catch(e){
+    const msg=authErrorMessage(e)||"تعذّر تسجيل الدخول. تحقق من البيانات وحاول مرة أخرى.";
+    if(st){st.className="auth-status";st.textContent=msg}else toast(msg);
+  }finally{if(btn)btn.disabled=false}
+}
+async function submitEmailRegister(form){
+  const name=form.elements.name.value.trim();
+  const email=form.elements.email.value.trim();
+  const phone=form.elements.phone.value.trim();
+  const grade=form.elements.grade.value;
+  const password=form.elements.password.value;
+  const st=form.querySelector(".auth-status");
+  if(name.length<3){if(st){st.className="auth-status";st.textContent="اكتب الاسم بالكامل (3 أحرف على الأقل)"}return}
+  if(!email||!email.includes("@")){if(st){st.className="auth-status";st.textContent="أدخل بريدًا إلكترونيًا صحيحًا"}return}
+  if(!phone||phone.length<8){if(st){st.className="auth-status";st.textContent="أدخل رقم موبايل صحيح"}return}
+  if(password.length<6){if(st){st.className="auth-status";st.textContent="كلمة المرور يجب أن تكون 6 أحرف على الأقل"}return}
+  const btn=form.querySelector("button[type=submit]");if(btn)btn.disabled=true;
+  if(st){st.className="auth-status ok";st.textContent="جاري إنشاء الحساب…"}
+  try{
+    if(!isCloudReady()){const ok=await ensureCloudReady();if(!ok)throw new Error("تعذّر الاتصال بالخدمة")}
+    await window.FRAME_FB.registerWithEmail({email,password,name,phone,grade});
+    toast("تم إنشاء حسابك! تحقق من بريدك الإلكتروني لتفعيل الحساب");
+  }catch(e){
+    const msg=authErrorMessage(e)||"تعذّر إنشاء الحساب. تأكد من تفعيل Email/Password في Firebase.";
+    if(st){st.className="auth-status";st.textContent=msg}else toast(msg);
+  }finally{if(btn)btn.disabled=false}
+}
+async function forgotPasswordAction(form){
+  const email=form.elements.email.value.trim();
+  const st=form.querySelector(".auth-status");
+  if(!email||!email.includes("@")){if(st){st.className="auth-status";st.textContent="اكتب بريدك الإلكتروني أولاً ثم اضغط نسيت كلمة المرور"}return}
+  try{
+    if(!isCloudReady()){const ok=await ensureCloudReady();if(!ok)throw new Error("تعذّر الاتصال بالخدمة")}
+    await window.FRAME_FB.resetPasswordByEmail(email);
+    if(st){st.className="auth-status ok";st.textContent="تم إرسال رابط استرجاع كلمة المرور إلى بريدك الإلكتروني"}
+  }catch(e){
+    const msg=authErrorMessage(e)||"تعذّر إرسال رابط الاسترجاع";
+    if(st){st.className="auth-status";st.textContent=msg}else toast(msg);
+  }
+}
+async function resendVerifyAction(){
+  try{await window.FRAME_FB.resendVerificationEmail();toast("تم إرسال رابط التفعيل إلى بريدك الإلكتروني")}
+  catch(e){toast(authErrorMessage(e)||"انتظر دقيقة قبل إعادة الإرسال")}
+}
+async function checkVerifiedAction(){
+  try{
+    const ok=await window.FRAME_FB.refreshAuthUser();
+    if(ok)toast("تم تفعيل حسابك بنجاح!");
+    else toast("لم يتم التفعيل بعد — افتح الرابط المرسل في بريدك الإلكتروني أولاً");
+  }catch{toast("تعذّر تحديث حالة الحساب")}
 }
 async function logout(){
   if(session&&session.auth==="google"&&window.FRAME_FB){
@@ -234,7 +370,21 @@ async function logout(){
 }
 function demoLogin(role){if(!preview)return;if(role==="admin")setSession({role:"admin",name:"الأدمن"});else{const t=DB.teachers[0];setSession({role:"teacher",id:t.id,name:t.name})}toast("تم الدخول التجريبي");go(role==="admin"?"admin":"teacherPanel")}
 function switchRole(role){demoLogin(role)}
-async function syncPublicFromCloud(){
+let secondaryLoaded=false;
+async function loadSecondaryPublicIfNeeded(force=false){
+  if(!isCloudReady()||!window.FRAME_FB.loadSecondaryPublicData)return;
+  if(secondaryLoaded&&!force)return;
+  secondaryLoaded=true;
+  try{
+    const sec=await window.FRAME_FB.loadSecondaryPublicData();
+    if(!sec)return;
+    if(Array.isArray(sec.sessions))DB.sessions=sec.sessions;
+    if(Array.isArray(sec.forum))DB.forum=sec.forum;
+    if(Array.isArray(sec.leaderboard))DB.leaderboard=sec.leaderboard;
+    if(["course","student","admin","teacherPanel"].includes(view.name))render();
+  }catch{}
+}
+async function syncPublicFromCloud(includeSecondary=false){
   if(!isCloudReady())return;
   try{
     const data=await window.FRAME_FB.loadPublicData();
@@ -250,12 +400,15 @@ async function syncPublicFromCloud(){
       DB.teachers=data.teachers;
       DB.subjects=data.subjects;
       DB.courses=data.courses;
-      DB.sessions=data.sessions;
-      DB.forum=data.forum;
+      if(Array.isArray(data.sessions))DB.sessions=data.sessions;
+      if(Array.isArray(data.forum))DB.forum=data.forum;
       cloudState.hasCloudData=true;
     }
     if(Array.isArray(data.leaderboard))DB.leaderboard=data.leaderboard;
+    writePublicCache();
     render();
+    if(includeSecondary)loadSecondaryPublicIfNeeded(true);
+    else setTimeout(()=>loadSecondaryPublicIfNeeded(false),300);
   }catch(e){
     cloudState.failed=true;
     cloudState.errorCode=(e&&e.code)||"";
@@ -309,7 +462,7 @@ async function seedCloudNow(){
       sessions:DB.sessions.map(x=>x.id),
       forum:DB.forum.map(x=>x.id),
     });
-    await syncPublicFromCloud();
+    await syncPublicFromCloud(true);
     toast(added>0?"تم إضافة المحتوى التجريبي للموقع بنجاح":"المحتوى التجريبي مضاف بالفعل");
   }catch(e){
     console.error("Seed failed:",e);
@@ -338,11 +491,14 @@ function subjectIcon(name){
 }
 const defaultStorageBucket="frame-edu-42b9d.firebasestorage.app";
 function storageBaseUrl(){const b=(window.FRAME_FB&&window.FRAME_FB.storageBucket)||defaultStorageBucket;return `https://firebasestorage.googleapis.com/v0/b/${b}/o/`; }
+function isYoutubeThumbUrl(src){
+  return typeof src==="string" && /^https:\/\/(i\.ytimg\.com|img\.youtube\.com)\/vi\/[\w-]{11}\/(maxresdefault|sddefault|hqdefault|mqdefault)\.jpg$/.test(src);
+}
 function mediaImage(src){
-  return typeof src==="string" && (src.startsWith(storageBaseUrl()+"images%2F") || src.startsWith("data:image/jpeg;base64,"));
+  return typeof src==="string" && (src.startsWith(storageBaseUrl()+"images%2F") || isYoutubeThumbUrl(src) || src.startsWith("data:image/jpeg;base64,"));
 }
 function coverArt(c){
-  return mediaImage(c.coverImage)?`<img class="course-art" alt="" src="${esc(c.coverImage)}">`:subjectIcon(c.subject);
+  return mediaImage(c.coverImage)?`<img class="course-art" alt="" src="${esc(c.coverImage)}" loading="lazy" decoding="async">`:subjectIcon(c.subject);
 }
 function youtubeId(input){
   try{
@@ -354,6 +510,134 @@ function youtubeId(input){
       (type==="watch"?u.searchParams.get("v"):["embed","shorts","live"].includes(type)?id:""):"";
     return /^[\w-]{11}$/.test(key||"")?key:"";
   }catch{return ""}
+}
+function youtubeThumbnailUrl(key,quality="hqdefault"){
+  return /^[\w-]{11}$/.test(key||"")?`https://i.ytimg.com/vi/${key}/${quality}.jpg`:"";
+}
+const THUMB_PALETTES=[
+  {bg1:"#0b2547",bg2:"#0659c9",accent:"#d7ff5b",ink:"#ffffff",chipInk:"#111111"},
+  {bg1:"#111827",bg2:"#1d4ed8",accent:"#38bdf8",ink:"#ffffff",chipInk:"#0f172a"},
+  {bg1:"#064e3b",bg2:"#059669",accent:"#d7ff5b",ink:"#ffffff",chipInk:"#064e3b"},
+  {bg1:"#312e81",bg2:"#7c3aed",accent:"#fde047",ink:"#ffffff",chipInk:"#1e1b4b"},
+  {bg1:"#7c2d12",bg2:"#ea580c",accent:"#fef08a",ink:"#ffffff",chipInk:"#431407"},
+];
+function wrapCanvasText(ctx,text,maxWidth,maxLines){
+  const words=String(text||"").trim().split(/\s+/).filter(Boolean);
+  if(!words.length)return [];
+  const lines=[];let line="";
+  for(const word of words){
+    const test=line?line+" "+word:word;
+    if(ctx.measureText(test).width>maxWidth&&line){
+      lines.push(line);line=word;
+      if(lines.length===maxLines-1)break;
+    }else{line=test}
+  }
+  const used=lines.join(" ").split(/\s+/).filter(Boolean).length;
+  const rest=words.slice(used).join(" ");
+  if(rest)lines.push(ctx.measureText(rest).width>maxWidth?rest.slice(0,26)+"…":rest);
+  return lines.slice(0,maxLines);
+}
+function canvasToCompactJpeg(canvas,maxLen=140000){
+  let q=0.82,dataUrl=canvas.toDataURL("image/jpeg",q);
+  while(dataUrl.length>maxLen&&q>0.35){q-=0.1;dataUrl=canvas.toDataURL("image/jpeg",q)}
+  return new Promise(resolve=>canvas.toBlob(blob=>resolve({dataUrl,blob}),"image/jpeg",q));
+}
+async function generateCourseThumbnail({title,subject,grade,pkg,teacherName,paletteIndex=0}){
+  const pal=THUMB_PALETTES[((Number(paletteIndex)||0)%THUMB_PALETTES.length+THUMB_PALETTES.length)%THUMB_PALETTES.length];
+  const W=960,H=540;
+  const canvas=document.createElement("canvas");
+  canvas.width=W;canvas.height=H;
+  const ctx=canvas.getContext("2d");
+  const grad=ctx.createLinearGradient(0,0,W,H);
+  grad.addColorStop(0,pal.bg1);grad.addColorStop(1,pal.bg2);
+  ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+  // Subtle geometric accents
+  ctx.save();
+  ctx.globalAlpha=0.14;ctx.fillStyle=pal.accent;
+  ctx.beginPath();ctx.arc(130,110,170,0,Math.PI*2);ctx.fill();
+  ctx.beginPath();ctx.arc(860,490,220,0,Math.PI*2);ctx.fill();
+  ctx.globalAlpha=0.08;ctx.strokeStyle="#ffffff";ctx.lineWidth=3;
+  ctx.strokeRect(32,32,W-64,H-64);
+  ctx.restore();
+  // Accent bar
+  ctx.fillStyle=pal.accent;
+  ctx.fillRect(W-64-120,68,120,10);
+  // Subject pill
+  const subLabel=String(subject||"مادة دراسية").trim().slice(0,28);
+  ctx.font="bold 28px Cairo, Arial, sans-serif";
+  ctx.textAlign="right";ctx.textBaseline="middle";
+  const pillW=Math.min(420,Math.max(150,ctx.measureText(subLabel).width+48));
+  const pillX=W-64-pillW,pillY=104,pillH=50;
+  ctx.fillStyle=pal.accent;
+  ctx.beginPath();
+  if(ctx.roundRect)ctx.roundRect(pillX,pillY,pillW,pillH,25);else ctx.rect(pillX,pillY,pillW,pillH);
+  ctx.fill();
+  ctx.fillStyle=pal.chipInk;
+  ctx.fillText(subLabel,W-64-24,pillY+pillH/2);
+  // Grade badge next to subject
+  const gradeLabel=String(grade||"").trim().slice(0,26);
+  if(gradeLabel){
+    ctx.font="bold 24px Cairo, Arial, sans-serif";
+    const gw=Math.min(340,ctx.measureText(gradeLabel).width+40);
+    const gx=pillX-18-gw;
+    ctx.fillStyle="rgba(255,255,255,0.18)";
+    ctx.beginPath();
+    if(ctx.roundRect)ctx.roundRect(gx,pillY+2,gw,pillH-4,23);else ctx.rect(gx,pillY+2,gw,pillH-4);
+    ctx.fill();
+    ctx.fillStyle=pal.ink;
+    ctx.fillText(gradeLabel,gx+gw-20,pillY+pillH/2);
+  }
+  // Course title
+  ctx.fillStyle=pal.ink;
+  ctx.font="900 60px Cairo, Arial, sans-serif";
+  ctx.direction="rtl";
+  const lines=wrapCanvasText(ctx,title||"عنوان الكورس",W-160,2);
+  let ty=248;
+  for(const line of lines){
+    ctx.fillText(line,W-64,ty);
+    ty+=78;
+  }
+  // Bottom meta row
+  ctx.font="bold 28px Cairo, Arial, sans-serif";
+  ctx.fillStyle="rgba(255,255,255,0.9)";
+  const footerMeta=[teacherName?`أ. ${teacherName}`:"",pkg||""].filter(Boolean).join("  •  ");
+  if(footerMeta)ctx.fillText(footerMeta,W-64,H-82);
+  // Brand watermark
+  ctx.textAlign="left";
+  ctx.font="900 30px Cairo, Arial, sans-serif";
+  ctx.fillStyle=pal.accent;
+  ctx.fillText(SITE()?.branding?.name||"فريم",64,H-82);
+  return canvasToCompactJpeg(canvas,140000);
+}
+async function resizeImageToCover(file){
+  const url=URL.createObjectURL(file);
+  try{
+    const img=await new Promise((resolve,reject)=>{
+      const i=new Image();i.onload=()=>resolve(i);i.onerror=reject;i.src=url;
+    });
+    const W=960,H=540;
+    const canvas=document.createElement("canvas");
+    canvas.width=W;canvas.height=H;
+    const ctx=canvas.getContext("2d");
+    const scale=Math.max(W/img.width,H/img.height);
+    const sw=W/scale,sh=H/scale;
+    const sx=(img.width-sw)/2,sy=(img.height-sh)/2;
+    ctx.drawImage(img,sx,sy,sw,sh,0,0,W,H);
+    return canvasToCompactJpeg(canvas,140000);
+  }finally{URL.revokeObjectURL(url)}
+}
+async function uploadCoverWithFallback(fileOrBlob,fallbackDataUrl,statusEl){
+  if(isCloudUser()&&window.FRAME_FB?.uploadMedia){
+    try{
+      const url=await window.FRAME_FB.uploadMedia(fileOrBlob,"images",n=>{if(statusEl)statusEl.textContent=`جاري رفع الصورة المصغرة… ${n}%`});
+      return {url,usedFallback:false};
+    }catch(err){
+      console.warn("Storage upload unavailable, falling back to compressed JPEG:",err);
+      if(fallbackDataUrl&&fallbackDataUrl.length<=149000)return {url:fallbackDataUrl,usedFallback:true};
+      throw err;
+    }
+  }
+  return {url:fallbackDataUrl||"",usedFallback:true};
 }
 function safePdfUrl(input){
   try{
@@ -402,10 +686,17 @@ function mediaForm(cid,index=-1,cover=false){
   const c=course(cid);if(!c)return;
   const l=c.lessons[index];
   const initKind=l?.mediaType||(l?.pdf?"pdf":"youtube");
-  modal(`<form data-id="${esc(cid)}" data-index="${index}" onsubmit="event.preventDefault();publishMedia(this)">
-    <h3>${cover?"غلاف الكورس":l?"تحديث الدرس":"إضافة درس"} · ${esc(c.title)}</h3>
+  modal(`<form data-id="${esc(cid)}" data-index="${index}" data-palette="0" onsubmit="event.preventDefault();publishMedia(this)">
+    <h3>${cover?"تحديث غلاف الكورس":l?"تحديث الدرس":"إضافة درس"} · ${esc(c.title)}</h3>
     <fieldset>
-    ${cover?`<input name="kind" type="hidden" value="cover"><label>اختر صورة أفقية حتى 10 ميجابايت<input name="mediaFile" type="file" accept="image/jpeg,image/png,image/webp" required onchange="previewMedia(this.form)"></label>`:
+    ${cover?`<label>مصدر الصورة المصغرة<select name="kind" onchange="previewMedia(this.form)">
+      <option value="cover">رفع صورة يدويًا (JPEG / PNG / WebP)</option>
+      <option value="cover_yt">تلقائي من رابط يوتيوب</option>
+      <option value="cover_auto">توليد تصميم تلقائي للكورس</option>
+    </select></label>
+    <label>اختر صورة أفقية حتى 10 ميجابايت<input name="mediaFile" type="file" accept="image/jpeg,image/png,image/webp" onchange="previewMedia(this.form)"></label>
+    <label hidden>رابط الفيديو (YouTube)<input name="youtube" type="url" dir="ltr" placeholder="https://youtu.be/…" oninput="previewMedia(this.form)"></label>
+    <div hidden class="thumb-actions"><button type="button" class="btn ghost sm" onclick="cycleCoverPalette(this.form)">تغيير لون التصميم</button></div>`:
     `<label>عنوان الدرس<input name="lessonTitle" maxlength="160" required value="${esc(l?.title||"")}"></label>
     <label>نوع المحتوى<select name="kind" onchange="previewMedia(this.form)">
       <option value="youtube" ${initKind==="youtube"?"selected":""}>رابط يوتيوب (YouTube)</option>
@@ -419,19 +710,43 @@ function mediaForm(cid,index=-1,cover=false){
     <div class="media-preview"></div>
     <button class="btn green">حفظ ونشر</button> <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
     </fieldset><p role="status"></p></form>`);
-  if(!cover)previewMedia(document.querySelector("#modal form"));
+  previewMedia(document.querySelector("#modal form"));
 }
-function previewMedia(form){
+function cycleCoverPalette(form){
+  if(!form)return;
+  form.dataset.palette=String(((Number(form.dataset.palette)||0)+1)%THUMB_PALETTES.length);
+  previewMedia(form);
+}
+async function previewMedia(form){
   if(!form)return;
   const {kind,youtube,pdfUrl,mediaFile}=form.elements;
   const area=form.querySelector(".media-preview");
   const hint=form.querySelector(".file-hint");
+  const paletteRow=form.querySelector(".thumb-actions");
   area.replaceChildren();
   if(form.objectUrl){URL.revokeObjectURL(form.objectUrl);form.objectUrl=""}
-  if(kind.value==="cover"){
-    const file=mediaFile.files[0];if(!file)return;
-    const img=document.createElement("img");img.className="video-frame";
-    form.objectUrl=URL.createObjectURL(file);img.src=form.objectUrl;area.append(img);return;
+  if(kind.value==="cover"||kind.value==="cover_yt"||kind.value==="cover_auto"){
+    if(mediaFile){mediaFile.parentElement.hidden=kind.value!=="cover";mediaFile.disabled=kind.value!=="cover"}
+    if(youtube){youtube.parentElement.hidden=kind.value!=="cover_yt";youtube.disabled=kind.value!=="cover_yt"}
+    if(paletteRow)paletteRow.hidden=kind.value!=="cover_auto";
+    if(kind.value==="cover"){
+      const file=mediaFile?.files[0];if(!file)return;
+      const img=document.createElement("img");img.className="video-frame";img.style.objectFit="cover";
+      form.objectUrl=URL.createObjectURL(file);img.src=form.objectUrl;area.append(img);return;
+    }
+    if(kind.value==="cover_yt"){
+      const key=youtubeId(youtube?.value||"");
+      if(!key){area.textContent="أدخل رابط فيديو يوتيوب صالح لجلب الصورة المصغرة تلقائيًا";return}
+      const box=document.createElement("div");box.className="thumb-preview-box";
+      const img=document.createElement("img");img.alt="معاينة الصورة المصغرة من يوتيوب";
+      img.src=youtubeThumbnailUrl(key,"hqdefault");box.append(img);area.append(box);return;
+    }
+    const c=course(form.dataset.id);const t=c?teacher(c.teacherId):null;
+    const gen=await generateCourseThumbnail({title:c?.title,subject:c?.subject,grade:c?.grade,pkg:c?.pkg,teacherName:t?.name,paletteIndex:Number(form.dataset.palette)||0});
+    if(kind.value!=="cover_auto")return;
+    const box=document.createElement("div");box.className="thumb-preview-box";
+    const img=document.createElement("img");img.alt="معاينة الغلاف المولّد";img.src=gen.dataUrl;
+    box.append(img);area.append(box);return;
   }
   const isYt=kind.value==="youtube";
   const isPdfUrl=kind.value==="pdf_url";
@@ -472,18 +787,28 @@ function previewMedia(form){
   }
 }
 async function publishMedia(form){
-  if(!hasPermission(form.elements.kind.value==="cover"?"manageCourses":"manageLessons"))return;
-  const {kind,mediaFile,youtube,pdfUrl,lessonTitle}=form.elements;
+  const mode=form.elements.kind.value;
+  const img=mode==="cover"||mode==="cover_yt"||mode==="cover_auto";
+  if(!hasPermission(img?"manageCourses":"manageLessons"))return;
+  const {mediaFile,youtube,pdfUrl,lessonTitle}=form.elements;
   const cid=form.dataset.id,lesson=course(cid).lessons[Number(form.dataset.index)];
   const state=form.querySelector("[role=status]"),group=form.querySelector("fieldset");
-  const mode=kind.value;
-  const img=mode==="cover",title=lessonTitle?.value.trim();
+  const title=lessonTitle?.value.trim();
   if(!img&&!title){state.textContent="اكتب عنوان الدرس";return}
   if(!img&&!lesson&&course(cid).lessons.length>=50){state.textContent="الحد الأقصى 50 درس للكورس";return}
   let value="",storeKind=mode;
   group.disabled=true;
   try{
-    if(mode==="youtube"){
+    if(mode==="cover_yt"){
+      const key=youtubeId(youtube?.value||"");
+      if(!key){state.textContent="رابط يوتيوب غير صالح";return}
+      value=youtubeThumbnailUrl(key,"hqdefault");
+    }else if(mode==="cover_auto"){
+      const c=course(cid);const t=c?teacher(c.teacherId):null;
+      const gen=await generateCourseThumbnail({title:c?.title,subject:c?.subject,grade:c?.grade,pkg:c?.pkg,teacherName:t?.name,paletteIndex:Number(form.dataset.palette)||0});
+      const res=await uploadCoverWithFallback(gen.blob,gen.dataUrl,state);
+      value=res.url;
+    }else if(mode==="youtube"){
       value=youtubeId(youtube.value);
       if(!value){state.textContent="رابط يوتيوب غير صالح";return}
     }else if(mode==="pdf_url"){
@@ -497,22 +822,32 @@ async function publishMedia(form){
       }
       value=await window.FRAME_FB.uploadMedia(f,"pdfs",n=>state.textContent=`جاري رفع ملف PDF… ${n}%`);
       storeKind="pdf";
+    }else if(mode==="cover"){
+      const f=mediaFile.files[0];
+      if(!f||!["image/jpeg","image/png","image/webp"].includes(f.type)||f.size>10*1024*1024){
+        state.textContent="راجع نوع الصورة وحجمها (JPEG / PNG / WebP حتى 10 ميجابايت)";return;
+      }
+      const compressed=await resizeImageToCover(f);
+      const res=await uploadCoverWithFallback(compressed.blob||f,compressed.dataUrl,state);
+      value=res.url;
     }else{
       const f=mediaFile.files[0];
-      if(!f||!(img?["image/jpeg","image/png","image/webp"]:["video/mp4","video/webm"]).includes(f.type)||f.size>(img?10:1024)*1024*1024){
+      if(!f||!["video/mp4","video/webm"].includes(f.type)||f.size>1024*1024*1024){
         state.textContent="راجع نوع الملف وحجمه";return;
       }
-      value=await window.FRAME_FB.uploadMedia(f,img?"images":"videos",n=>state.textContent=`جاري الرفع ${n}%`);
+      value=await window.FRAME_FB.uploadMedia(f,"videos",n=>state.textContent=`جاري الرفع ${n}%`);
     }
     state.textContent="جاري حفظ البيانات…";
-    if(img)await window.FRAME_FB.saveCourseCover(cid,value);
-    else await window.FRAME_FB.saveLesson(cid,title,{kind:storeKind,value},lesson?String(lesson.id):"");
+    if(img){
+      if(isCloudUser())await window.FRAME_FB.saveCourseCover(cid,value);
+      else{const cc=course(cid);if(cc){cc.coverImage=value;save()}}
+    }else await window.FRAME_FB.saveLesson(cid,title,{kind:storeKind,value},lesson?String(lesson.id):"");
     if(form.isConnected)closeModal();
-    await syncPublicFromCloud();
+    if(isCloudUser())await syncPublicFromCloud();else render();
     toast("تم النشر بنجاح");
   }catch(err){
     console.error("Media publish failed:",err);
-    state.textContent=mode==="pdf"||mode==="storage"||img?"تعذّر الرفع. تأكد من تفعيل Firebase Storage ونشر storage.rules وfirestore.rules.":"تعذّر النشر. تحقق من الاتصال وصلاحيات Firebase.";
+    state.textContent=mode==="pdf"||mode==="storage"||img?"تعذّر الحفظ. تأكد من نشر firestore.rules وstorage.rules وتفعيل Firebase Storage.":"تعذّر النشر. تحقق من الاتصال وصلاحيات Firebase.";
   }
   finally{group.disabled=false}
 }
@@ -528,55 +863,495 @@ function lessonManager(){
     ${(l.video||l.pdf)?`<button class="btn sm" onclick="playLesson(this.closest('section').dataset.id,${i})">${l.pdf?"فتح PDF":"مشاهدة"}</button>`:""}</div>`).join("")}
     </section>`).join("")||"<p>أضف كورس من الكورسات والباقات أولاً.</p>";
 }
-function googleAccount(){
-  return `<div class="wrap"><div class="panel account-box"><h1>دخول أو إنشاء حساب</h1>
-    <p>استخدم حساب جوجل للوصول إلى دروسك واشتراكاتك.</p>
-    <button class="btn green" onclick="googleSignIn()">المتابعة بحساب جوجل</button></div></div>`;
+function switchAuthTab(tab){authTab=tab==="register"?"register":"login";if($("#modal .account-box"))modal(googleAccount(authTab));else render()}
+function googleAccount(defaultTab){
+  const tab=defaultTab||authTab||"login";
+  const gSvg=`<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/></svg>`;
+  return `<div class="wrap"><div class="panel account-box">
+    <h1>${tab==="register"?"إنشاء حساب جديد":"تسجيل الدخول"}</h1>
+    <p class="sub">ادخل بالإيميل وكلمة المرور أو باستخدام حساب جوجل.</p>
+    <div class="auth-tabs">
+      <button type="button" class="auth-tab ${tab==="login"?"on":""}" onclick="switchAuthTab('login')">تسجيل الدخول</button>
+      <button type="button" class="auth-tab ${tab==="register"?"on":""}" onclick="switchAuthTab('register')">حساب جديد</button>
+    </div>
+    ${tab==="register"?`<form class="auth-form" onsubmit="event.preventDefault();submitEmailRegister(this)">
+      <label>الاسم بالكامل<input name="name" required maxlength="120" autocomplete="name" placeholder="مثال: أحمد محمد علي"></label>
+      <label>البريد الإلكتروني<input name="email" type="email" dir="ltr" required autocomplete="email" placeholder="name@example.com"></label>
+      <label>رقم الموبايل<input name="phone" type="tel" dir="ltr" required maxlength="40" autocomplete="tel" placeholder="01012345678"></label>
+      <label>الصف الدراسي<select name="grade">${GRADES.map(g=>`<option ${g==="الثالث الثانوي"?"selected":""}>${esc(g)}</option>`).join("")}</select></label>
+      <label>كلمة المرور (6 أحرف على الأقل)<span class="pw-row"><input name="password" type="password" required minlength="6" autocomplete="new-password" placeholder="••••••"><button type="button" class="btn ghost sm" onclick="const i=this.previousElementSibling;i.type=i.type==='password'?'text':'password'">إظهار</button></span></label>
+      <p class="auth-status" role="status"></p>
+      <button type="submit" class="btn green" style="width:100%;justify-content:center;margin-top:12px">إنشاء الحساب</button>
+    </form>`:`<form class="auth-form" onsubmit="event.preventDefault();submitEmailLogin(this)">
+      <label>البريد الإلكتروني<input name="email" type="email" dir="ltr" required autocomplete="email" placeholder="name@example.com"></label>
+      <label>كلمة المرور<span class="pw-row"><input name="password" type="password" required autocomplete="current-password" placeholder="••••••"><button type="button" class="btn ghost sm" onclick="const i=this.previousElementSibling;i.type=i.type==='password'?'text':'password'">إظهار</button></span></label>
+      <p class="auth-status" role="status"></p>
+      <button type="submit" class="btn green" style="width:100%;justify-content:center;margin-top:12px">دخول</button>
+      <p style="margin:8px 0 0;text-align:center"><button type="button" class="btn ghost sm" onclick="forgotPasswordAction(this.closest('form'))">نسيت كلمة المرور؟</button></p>
+    </form>`}
+    <div class="divider-or"><span>أو</span></div>
+    <button type="button" class="btn ghost" style="width:100%;justify-content:center;gap:8px" onclick="googleSignIn()">${gSvg}<span>المتابعة بحساب جوجل</span></button>
+  </div></div>`;
 }
-function requestAccess(c){
-  if(DB.requests?.some(r=>r.courseId===c.id&&r.studentId===session.id)){
-    toast("طلبك قيد المراجعة");return;
+function safeReceiptSrc(v){
+  const s=String(v||"").trim();
+  if(!s)return"";
+  if(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(s))return s;
+  try{
+    const u=new URL(s);
+    if(u.protocol==="https:"&&u.hostname==="firebasestorage.googleapis.com")return s;
+  }catch{}
+  return"";
+}
+function normalizePaySettings(raw){
+  const s=raw&&typeof raw==="object"?raw:{};
+  const wallets=Array.isArray(s.walletNumbers)?s.walletNumbers.slice(0,10).map(w=>({network:String(w?.network||"فودافون كاش").trim().slice(0,60),number:String(w?.number||"").trim().slice(0,40)})).filter(w=>w.network&&w.number):[];
+  return{
+    instapayEnabled:Boolean(s.instapayEnabled),
+    instapayIpa:String(s.instapayIpa||"").trim().slice(0,120),
+    instapayPhone:String(s.instapayPhone||"").trim().slice(0,40),
+    walletEnabled:Boolean(s.walletEnabled),
+    walletNumbers:wallets,
+    fawryEnabled:Boolean(s.fawryEnabled),
+    fawryCodeOrPhone:String(s.fawryCodeOrPhone||"").trim().slice(0,60),
+    fawryInstructions:String(s.fawryInstructions||"").trim().slice(0,1000)
+  };
+}
+async function ensurePaymentSettings(force=false){
+  if(preview){
+    paymentSettingsState=normalizePaySettings(DB.paymentSettings||DEFAULT_PAY_SETTINGS);
+    paymentSettingsLoaded=true;
+    return paymentSettingsState;
   }
-  modal(`<form data-id="${esc(c.id)}" onsubmit="event.preventDefault();sendRequest(this)">
-    <h3>طلب اشتراك · ${esc(c.title)}</h3>
-    <p>قيمة الاشتراك ${esc(c.price)} جنيه. هتتواصل معاك الإدارة لتأكيد الدفع، وبعدها هيتفتح الكورس في حسابك.</p>
-    <label>رقم التواصل أو البريد<input name="contact" required maxlength="120" value="${esc(session.email||"")}"></label>
-    <label>رقم مرجع التحويل لو دفعت بالفعل<input name="reference" maxlength="80"></label>
-    <small>ما تكتبش بيانات البطاقة أو أكواد التحقق.</small>
-    <p><button class="btn">إرسال الطلب</button> <button class="btn ghost" type="button" onclick="closeModal()">إلغاء</button></p>
-    </form>`);
+  if(paymentSettingsLoaded&&paymentSettingsState&&!force)return paymentSettingsState;
+  const ok=await ensureCloudReady();
+  if(ok&&window.FRAME_FB.loadPaymentSettings){
+    paymentSettingsState=normalizePaySettings(await window.FRAME_FB.loadPaymentSettings());
+    paymentSettingsLoaded=true;
+    return paymentSettingsState;
+  }
+  paymentSettingsState={...DEFAULT_PAY_SETTINGS};
+  return paymentSettingsState;
+}
+function enabledPayMethods(ps){
+  const list=[];
+  if(ps?.instapayEnabled&&(ps.instapayIpa||ps.instapayPhone))list.push("instapay");
+  if(ps?.walletEnabled&&Array.isArray(ps.walletNumbers)&&ps.walletNumbers.length)list.push("wallet");
+  if(ps?.fawryEnabled&&(ps.fawryCodeOrPhone||ps.fawryInstructions))list.push("fawry");
+  return list;
+}
+async function copyPayValue(val,btn){
+  const text=String(val||"");
+  if(!text)return;
+  try{await navigator.clipboard.writeText(text)}catch{
+    const ta=document.createElement("textarea");
+    ta.value=text;ta.style.position="fixed";ta.style.opacity="0";
+    document.body.appendChild(ta);ta.select();
+    try{document.execCommand("copy")}catch{}
+    document.body.removeChild(ta);
+  }
+  if(btn){
+    const prev=btn.dataset.origLabel||btn.textContent;
+    btn.dataset.origLabel=prev;
+    btn.textContent="تم النسخ ✓";
+    btn.classList.add("copied");
+    clearTimeout(btn._cpTimer);
+    btn._cpTimer=setTimeout(()=>{btn.textContent=prev;btn.classList.remove("copied")},2000);
+  }else{toast("تم النسخ")}
+}
+async function compressReceiptFallback(file){
+  const bitmap=await createImageBitmap(file);
+  try{
+    const maxDim=1080;
+    const ratio=Math.min(1,maxDim/Math.max(bitmap.width,bitmap.height));
+    const w=Math.max(1,Math.round(bitmap.width*ratio));
+    const h=Math.max(1,Math.round(bitmap.height*ratio));
+    const canvas=document.createElement("canvas");
+    canvas.width=w;canvas.height=h;
+    const ctx=canvas.getContext("2d");
+    ctx.fillStyle="#ffffff";ctx.fillRect(0,0,w,h);
+    ctx.drawImage(bitmap,0,0,w,h);
+    let q=0.78,out="";
+    while(q>=0.38){
+      out=canvas.toDataURL("image/jpeg",q);
+      if(out.length<=170000)return out;
+      q-=0.1;
+    }
+    return out.length<=178000?out:"";
+  }finally{if(bitmap.close)bitmap.close()}
+}
+function renderCheckoutMethodBody(method,ps){
+  if(method==="instapay"){
+    return `<div class="pay-method-box">
+      <p class="pay-hint">حوّل المبلغ عبر تطبيق InstaPay باستخدام أحد البيانات التالية:</p>
+      ${ps.instapayIpa?`<div class="pay-row"><div><small>عنوان الدفع (IPA)</small><b dir="ltr">${esc(ps.instapayIpa)}</b></div><button type="button" class="btn ghost sm pay-copy-btn" onclick="copyPayValue('${esc(ps.instapayIpa)}',this)">نسخ</button></div>`:""}
+      ${ps.instapayPhone?`<div class="pay-row"><div><small>رقم الموبايل</small><b dir="ltr" class="mono">${esc(ps.instapayPhone)}</b></div><button type="button" class="btn ghost sm pay-copy-btn" onclick="copyPayValue('${esc(ps.instapayPhone)}',this)">نسخ</button></div>`:""}
+    </div>`;
+  }
+  if(method==="wallet"){
+    return `<div class="pay-method-box">
+      <p class="pay-hint">حوّل المبلغ إلى أحد أرقام المحافظ الإلكترونية التالية:</p>
+      ${(ps.walletNumbers||[]).map(w=>`<div class="pay-row"><div><small>${esc(w.network)}</small><b dir="ltr" class="mono">${esc(w.number)}</b></div><button type="button" class="btn ghost sm pay-copy-btn" onclick="copyPayValue('${esc(w.number)}',this)">نسخ</button></div>`).join("")}
+    </div>`;
+  }
+  if(method==="fawry"){
+    return `<div class="pay-method-box">
+      <p class="pay-hint">ادفع عبر أقرب ماكينة فوري باستخدام البيانات التالية:</p>
+      ${ps.fawryCodeOrPhone?`<div class="pay-row"><div><small>كود / رقم التاجر</small><b dir="ltr" class="mono">${esc(ps.fawryCodeOrPhone)}</b></div><button type="button" class="btn ghost sm pay-copy-btn" onclick="copyPayValue('${esc(ps.fawryCodeOrPhone)}',this)">نسخ</button></div>`:""}
+      ${ps.fawryInstructions?`<div class="pay-note">${esc(ps.fawryInstructions)}</div>`:""}
+    </div>`;
+  }
+  return "";
+}
+function clearCheckoutReceipt(){
+  if(checkoutState.previewUrl){try{URL.revokeObjectURL(checkoutState.previewUrl)}catch{}}
+  checkoutState.file=null;checkoutState.previewUrl="";
+  const inp=$("#payReceiptInput");if(inp)inp.value="";
+  const box=$("#payReceiptPreview");if(box)box.innerHTML="";
+}
+function handleCheckoutReceiptChange(input){
+  const status=$("#payFormStatus");if(status){status.textContent="";status.classList.remove("ok")}
+  const f=input?.files?.[0];
+  if(!f){clearCheckoutReceipt();return}
+  if(!["image/jpeg","image/png","image/webp"].includes(f.type)){
+    input.value="";
+    if(status)status.textContent="الصيغ المسموحة للإيصال: JPG أو PNG أو WebP فقط.";
+    return;
+  }
+  if(f.size>5*1024*1024){
+    input.value="";
+    if(status)status.textContent="حجم صورة الإيصال يجب ألا يتجاوز 5 ميجابايت.";
+    return;
+  }
+  if(checkoutState.previewUrl){try{URL.revokeObjectURL(checkoutState.previewUrl)}catch{}}
+  checkoutState.file=f;
+  checkoutState.previewUrl=URL.createObjectURL(f);
+  const box=$("#payReceiptPreview");
+  if(box)box.innerHTML=`<div class="receipt-thumb-wrap"><img src="${checkoutState.previewUrl}" alt="معاينة الإيصال"><button type="button" class="btn red sm" onclick="clearCheckoutReceipt()">إزالة الصورة</button></div>`;
+}
+function selectCheckoutTab(method){
+  const ps=paymentSettingsState||DEFAULT_PAY_SETTINGS;
+  checkoutState.method=method;
+  document.querySelectorAll(".pay-tab").forEach(b=>b.classList.toggle("on",b.dataset.method===method));
+  const area=$("#payMethodArea");
+  if(area)area.innerHTML=renderCheckoutMethodBody(method,ps);
+}
+async function requestAccess(c){
+  const existingReq=(DB.requests||[]).find(r=>String(r.courseId)===String(c.id)&&String(r.studentId)===String(session?.id));
+  const existingStatus=existingReq?.paymentStatus||"pending_verification";
+  if(existingReq&&existingStatus==="pending_verification"){
+    toast("طلبك لهذا الكورس قيد المراجعة بالفعل");return;
+  }
+  if(existingReq&&existingStatus==="paid"){
+    toast("تم تأكيد الدفع لهذا الكورس بالفعل");return;
+  }
+  clearCheckoutReceipt();
+  modal(`<div class="pay-card"><h3>جاري تحميل وسائل الدفع…</h3><p class="muted">لحظة واحدة من فضلك.</p></div>`);
+  const ps=await ensurePaymentSettings(true);
+  const methods=enabledPayMethods(ps);
+  const orderCode=String(session.id||"u").slice(0,5)+"-"+String(c.id||"c").slice(-6);
+  if(!methods.length){
+    modal(`<div class="pay-card">
+      <div class="pay-head"><div><h3>إتمام الاشتراك · ${esc(c.title)}</h3><p class="muted">رقم الطلب: <span class="mono">#${esc(orderCode)}</span></p></div><div class="pay-amount"><small>المبلغ الإجمالي</small><b>${esc(c.price)} جنيه</b></div></div>
+      <div class="pay-empty">لا توجد وسائل دفع إلكترونية مفعّلة حالياً من لوحة الإدارة. يرجى المحاولة لاحقاً أو مراسلة الدعم الداخلي.</div>
+      <div class="card-actions" style="margin-top:14px"><button type="button" class="btn sm" onclick="closeModal();supportModal()">فتح تذكرة دعم</button><button type="button" class="btn ghost sm" onclick="closeModal()">إغلاق</button></div>
+    </div>`);
+    return;
+  }
+  checkoutState={courseId:c.id,method:methods[0],file:null,previewUrl:"",submitting:false};
+  const rejBanner=existingReq&&existingStatus==="rejected"?`<div class="pay-rejected-note">تم رفض طلبك السابق${existingReq.reviewNote?`: ${esc(existingReq.reviewNote)}`:""}. يمكنك إعادة إرسال إثبات الدفع الآن.</div>`:"";
+  modal(`<form class="pay-card" data-id="${esc(c.id)}" data-price="${esc(c.price)}" data-order="${esc(orderCode)}" onsubmit="event.preventDefault();sendRequest(this)">
+    <div class="pay-head">
+      <div><h3>إتمام الدفع · ${esc(c.title)}</h3><p class="muted">رقم الطلب: <span class="mono">#${esc(orderCode)}</span></p></div>
+      <div class="pay-amount"><small>المبلغ الإجمالي</small><b>${esc(c.price)} جنيه</b></div>
+    </div>
+    ${rejBanner}
+    <div class="pay-tabs" role="tablist">
+      ${methods.map((m,i)=>`<button type="button" class="pay-tab ${i===0?"on":""}" data-method="${m}" onclick="selectCheckoutTab('${m}')">${esc(PAY_METHOD_META[m].label)}</button>`).join("")}
+    </div>
+    <div id="payMethodArea">${renderCheckoutMethodBody(methods[0],ps)}</div>
+    <div class="pay-proof-box">
+      <h4>إثبات الدفع</h4>
+      <label>رقم الموبايل أو البريد للتواصل<input name="contact" required maxlength="120" value="${esc(existingReq?.contact||session.email||"")}"></label>
+      <label>رقم المرجع / العملية (Reference Number)<input name="paymentReference" dir="ltr" maxlength="120" placeholder="مثال: 48291038472"></label>
+      <label>صورة إيصال التحويل أو ماكينة فوري (Screenshot)
+        <input id="payReceiptInput" type="file" accept="image/jpeg,image/png,image/webp" onchange="handleCheckoutReceiptChange(this)">
+      </label>
+      <div id="payReceiptPreview"></div>
+      <small class="muted">يكفي إدخال رقم المرجع أو رفع صورة الإيصال (أو كليهما). لا تكتب أبداً أي بيانات بطاقة أو أكواد سرية.</small>
+    </div>
+    <p id="payFormStatus" class="auth-status" role="status"></p>
+    <div class="card-actions" style="margin-top:12px">
+      <button type="submit" class="btn green" id="paySubmitBtn" style="flex:1;justify-content:center">إرسال إثبات الدفع للمراجعة</button>
+      <button type="button" class="btn ghost" onclick="clearCheckoutReceipt();closeModal()">إلغاء</button>
+    </div>
+  </form>`);
 }
 async function sendRequest(form){
-  if(!isCloudUser())return;
-  const contact=form.elements.contact.value.trim();
-  if(!contact){toast("أدخل بيانات التواصل");return}
-  const submit=form.querySelector("button");
-  submit.disabled=true;
+  if(checkoutState.submitting)return;
+  const status=$("#payFormStatus");
+  const btn=$("#paySubmitBtn");
+  const contact=String(form.elements.contact?.value||"").trim();
+  const paymentReference=String(form.elements.paymentReference?.value||"").trim();
+  const paymentMethod=checkoutState.method;
+  const file=checkoutState.file;
+  const courseId=form.dataset.id;
+  const amount=Number(form.dataset.price)||0;
+  const orderCode=form.dataset.order||"";
+  if(status){status.textContent="";status.classList.remove("ok")}
+  if(!paymentMethod){if(status)status.textContent="اختر وسيلة دفع أولاً.";return}
+  if(!contact){if(status)status.textContent="أدخل بيانات التواصل أولاً.";return}
+  if(!paymentReference&&!file){
+    if(status)status.textContent="يرجى إدخال رقم المرجع / العملية أو رفع صورة الإيصال على الأقل.";
+    return;
+  }
+  if(!preview&&!isCloudUser()){if(status)status.textContent="سجّل دخولك أولاً.";return}
+  checkoutState.submitting=true;
+  if(btn){btn.disabled=true;btn.textContent="جاري الإرسال…"}
   try{
-    const rec=await window.FRAME_FB.requestEnrollment(form.dataset.id,contact,form.elements.reference.value.trim());
-    (DB.requests??=[]).push(rec);closeModal();render();toast("تم إرسال الطلب للمراجعة");
-  }catch{toast("تعذّر إرسال الطلب، راجع حالة الاشتراك في حسابك")}
-  finally{submit.disabled=false}
+    let receiptUrl="";
+    if(file){
+      if(preview){
+        receiptUrl=await compressReceiptFallback(file);
+      }else{
+        try{
+          if(btn)btn.textContent="جاري رفع الإيصال…";
+          receiptUrl=await window.FRAME_FB.uploadReceipt(file,(pct)=>{if(btn)btn.textContent=`رفع الإيصال ${pct}%`});
+        }catch{
+          receiptUrl=await compressReceiptFallback(file);
+          if(!receiptUrl)throw new Error("تعذّر رفع أو ضغط صورة الإيصال — اختر صورة أصغر");
+        }
+      }
+    }
+    if(btn)btn.textContent="جاري حفظ الطلب…";
+    if(preview){
+      const reqId=String(session.id)+"_"+String(courseId);
+      const rec={id:reqId,courseId,studentId:session.id,studentName:session.name,contact,reference:paymentReference,paymentMethod,paymentStatus:"pending_verification",paymentReference,receiptUrl,amount,createdAt:Date.now(),updatedAt:Date.now()};
+      DB.requests=(DB.requests||[]).filter(r=>r.id!==reqId);
+      DB.requests.push(rec);
+      save();
+    }else{
+      const rec=await window.FRAME_FB.requestEnrollment(courseId,{contact,paymentMethod,paymentReference,receiptUrl,amount});
+      DB.requests=(DB.requests||[]).filter(r=>r.id!==rec.id);
+      DB.requests.push(rec);
+    }
+    clearCheckoutReceipt();
+    modal(`<div class="pay-card pay-success">
+      <div class="pay-success-ico">✓</div>
+      <h3>تم إرسال إثبات الدفع — الطلب قيد المراجعة</h3>
+      <p>تم تسجيل طلبك بنجاح عبر <b>${esc(PAY_METHOD_META[paymentMethod].label)}</b>. ستقوم الإدارة بمراجعة البيانات وتفعيل الكورس في حسابك فور التأكيد.</p>
+      <p class="mono" style="margin:10px 0">رقم الطلب: #${esc(orderCode)}</p>
+      <button type="button" class="btn green" onclick="closeModal();go('student')">متابعة حالة الطلب</button>
+    </div>`);
+    render();
+    toast("تم إرسال الطلب للمراجعة");
+  }catch(e){
+    const msg=String(e?.message||"");
+    if(status)status.textContent=msg&&!msg.startsWith("{")?msg:"تعذّر إرسال إثبات الدفع — تحقق من تفعيل البريد أو قواعد الأمان";
+  }finally{
+    checkoutState.submitting=false;
+    if(btn){btn.disabled=false;btn.textContent="إرسال إثبات الدفع للمراجعة"}
+  }
+}
+function openReceiptModal(reqId){
+  const r=(DB.requests||[]).find(x=>String(x.id)===String(reqId));
+  const src=safeReceiptSrc(r?.receiptUrl);
+  if(!src){toast("لا توجد صورة إيصال صالحة");return}
+  modal(`<div class="pay-card"><h3>معاينة إيصال التحويل</h3><div class="receipt-full-box"><img src="${esc(src)}" alt="إيصال التحويل"></div><p class="muted" style="margin:8px 0">${esc(r.studentName||"")} · ${esc(course(r.courseId)?.title||"")} · مرجع: <span dir="ltr" class="mono">${esc(r.paymentReference||r.reference||"—")}</span></p><button type="button" class="btn ghost" onclick="closeModal()">إغلاق</button></div>`);
 }
 function pendingPanel(){
-  const items=DB.requests||[];
-  return `<div class="panel"><h2>طلبات الاشتراك (${items.length})</h2>
-    <button class="btn ghost sm" onclick="syncRoleFromCloud()">تحديث</button>
-    ${items.map(r=>`<div class="lesson" data-id="${esc(r.id)}">
-      <b>${esc(r.studentName)} · ${esc(course(r.courseId)?.title||"كورس محذوف")}</b>
-      <p>${esc(r.contact)} · مرجع التحويل ${esc(r.reference||"غير مسجل")}</p>
-      <button class="btn green sm" onclick="reviewRequest(this.parentElement.dataset.id,true)">تأكيد الدفع والتفعيل</button>
-      <button class="btn ghost sm" onclick="reviewRequest(this.parentElement.dataset.id,false)">رفض الطلب</button>
-    </div>`).join("")}</div>`;
+  const all=DB.requests||[];
+  const normStatus=r=>r.paymentStatus||"pending_verification";
+  const counts={
+    pending_verification:all.filter(r=>normStatus(r)==="pending_verification").length,
+    paid:all.filter(r=>normStatus(r)==="paid").length,
+    rejected:all.filter(r=>normStatus(r)==="rejected").length,
+    all:all.length
+  };
+  const items=payFilter==="all"?all:all.filter(r=>normStatus(r)===payFilter);
+  const tabs=[["pending_verification",`بانتظار المراجعة (${counts.pending_verification})`],["paid",`مؤكّد (${counts.paid})`],["rejected",`مرفوض (${counts.rejected})`],["all",`الكل (${counts.all})`]];
+  return `<div class="panel">
+    <div class="pay-admin-head">
+      <h2>مراجعة طلبات الدفع والاشتراكات</h2>
+      <div class="card-actions">
+        <button type="button" class="btn ghost sm" onclick="adminSec='paymentSettings';render()">⚙ إعدادات الدفع</button>
+        ${!preview?`<button type="button" class="btn ghost sm" onclick="syncRoleFromCloud()">تحديث</button>`:""}
+      </div>
+    </div>
+    <div class="pay-filter-tabs">
+      ${tabs.map(([k,lbl])=>`<button type="button" class="thumb-mode-btn ${payFilter===k?"on":""}" onclick="payFilter='${k}';render()">${lbl}</button>`).join("")}
+    </div>
+    ${items.length?items.map(r=>{
+      const st=normStatus(r);
+      const stMeta=PAY_STATUS_META[st]||PAY_STATUS_META.pending_verification;
+      const mMeta=r.paymentMethod&&PAY_METHOD_META[r.paymentMethod]?PAY_METHOD_META[r.paymentMethod]:null;
+      const refVal=r.paymentReference||r.reference||"";
+      const imgSrc=safeReceiptSrc(r.receiptUrl);
+      const amount=r.amount!=null?r.amount:(course(r.courseId)?.price||0);
+      return `<div class="pay-req-card" data-id="${esc(r.id)}">
+        <div class="pay-req-main">
+          <div class="badges" style="margin-bottom:6px">
+            ${mMeta?`<span class="badge ${mMeta.cls}">${esc(mMeta.label)}</span>`:`<span class="badge">طلب مباشر</span>`}
+            <span class="badge ${stMeta.cls}">${esc(stMeta.label)}</span>
+            <span class="badge grn">${esc(amount)} جنيه</span>
+          </div>
+          <b>${esc(r.studentName)} · ${esc(course(r.courseId)?.title||"كورس محذوف")}</b>
+          <p class="muted" style="margin:4px 0">التواصل: <span dir="ltr">${esc(r.contact||"—")}</span></p>
+          <p style="margin:4px 0">رقم المرجع: <span dir="ltr" class="mono"><b>${esc(refVal||"غير مسجل")}</b></span> ${refVal?`<button type="button" class="btn ghost sm" onclick="copyPayValue('${esc(refVal)}',this)">نسخ</button>`:""}</p>
+          ${r.reviewNote?`<p class="muted" style="margin:4px 0">ملاحظة المراجعة: ${esc(r.reviewNote)}</p>`:""}
+          ${st==="pending_verification"?`<div class="card-actions" style="margin-top:8px">
+            <button type="button" class="btn green sm" onclick="openReviewModal('${esc(r.id)}',true)">تأكيد الدفع وتفعيل</button>
+            <button type="button" class="btn red sm" onclick="openReviewModal('${esc(r.id)}',false)">رفض</button>
+          </div>`:""}
+        </div>
+        ${imgSrc?`<button type="button" class="pay-req-thumb" onclick="openReceiptModal('${esc(r.id)}')" title="معاينة الإيصال"><img src="${esc(imgSrc)}" alt="إيصال التحويل"><span>معاينة الإيصال</span></button>`:`<div class="pay-req-noimg">بدون صورة إيصال</div>`}
+      </div>`;
+    }).join(""):`<p class="muted" style="padding:12px 0">لا توجد طلبات ضمن هذا التصنيف حالياً.</p>`}
+  </div>`;
 }
-async function reviewRequest(id,approve){
-  const r=DB.requests.find(x=>x.id===id);
-  if(!isCloudAdmin()||!r)return;
-  if(!confirm(approve?`هل تأكدت من استلام ${course(r.courseId)?.price} جنيه لتفعيل اشتراك ${r.studentName}؟`:"رفض الطلب وإزالته من قائمة المراجعة؟"))return;
+function openReviewModal(id,approve){
+  const r=(DB.requests||[]).find(x=>String(x.id)===String(id));
+  if(!r)return;
+  const amount=r.amount!=null?r.amount:(course(r.courseId)?.price||0);
+  modal(`<form class="pay-card" onsubmit="event.preventDefault();confirmReviewRequest('${esc(r.id)}',${approve?"true":"false"},this.elements.note.value)">
+    <h3>${approve?"تأكيد استلام الدفع وتفعيل الكورس":"رفض طلب الدفع"}</h3>
+    <p>${approve?`هل تأكدت من استلام <b>${esc(amount)} جنيه</b> لتفعيل اشتراك <b>${esc(r.studentName)}</b> في كورس <b>${esc(course(r.courseId)?.title||"")}</b>؟`:`سيتم تحويل حالة طلب <b>${esc(r.studentName)}</b> إلى «مرفوض» ليتمكن من مراجعة السبب وإعادة الإرسال.`}</p>
+    <label>${approve?"ملاحظة اختيارية":"سبب الرفض (اختياري)"}<input name="note" maxlength="300" placeholder="${approve?"تم التحقق بنجاح":"مثال: صورة الإيصال غير واضحة"}"></label>
+    <div class="card-actions" style="margin-top:14px">
+      <button type="submit" class="btn ${approve?"green":"red"}">${approve?"نعم، تأكيد الدفع":"تأكيد الرفض"}</button>
+      <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+    </div>
+  </form>`);
+}
+async function confirmReviewRequest(id,approve,note){
+  const r=(DB.requests||[]).find(x=>String(x.id)===String(id));
+  if(!r)return;
+  if(!preview&&!hasPermission("manageEnrollments")){toast("غير مصرح لك بهذا الإجراء");return}
   try{
-    await window.FRAME_FB.reviewEnrollment(id,approve);
-    await syncRoleFromCloud();toast(approve?"تم تفعيل الاشتراك":"تم رفض الطلب");
+    if(preview){
+      r.paymentStatus=approve?"paid":"rejected";
+      r.reviewNote=String(note||"").trim().slice(0,300);
+      r.reviewedAt=Date.now();
+      if(approve&&!DB.enrollments.some(e=>e.studentId==r.studentId&&e.courseId==r.courseId)){
+        DB.enrollments.push({id:r.id,studentId:r.studentId,studentName:r.studentName,courseId:r.courseId});
+      }
+      save();
+      closeModal();render();
+      toast(approve?"تم تأكيد الدفع وتفعيل الاشتراك":"تم رفض الطلب");
+      return;
+    }
+    await window.FRAME_FB.reviewEnrollment(id,approve,note);
+    closeModal();
+    await syncRoleFromCloud();
+    toast(approve?"تم تأكيد الدفع وتفعيل الاشتراك":"تم رفض الطلب");
   }catch{toast("تعذّرت المراجعة، حدّث القائمة")}
+}
+function renderPaymentSettingsAdmin(){
+  if(!paymentSettingsLoaded&&!preview){
+    ensurePaymentSettings(true).then(()=>{if(view.name==="admin"&&adminSec==="paymentSettings")render()});
+    return `<div class="panel"><h2>إعدادات وسائل الدفع اليدوي</h2><p class="muted">جاري تحميل الإعدادات…</p></div>`;
+  }
+  const ps=paymentSettingsState?normalizePaySettings(paymentSettingsState):normalizePaySettings(DB.paymentSettings||DEFAULT_PAY_SETTINGS);
+  paymentSettingsState=ps;
+  return `<div class="panel editor-form pay-settings-panel">
+    <h2>إعدادات وسائل الدفع اليدوي</h2>
+    <p class="muted">تحكّم في تفعيل وسائل الدفع (InstaPay / المحافظ الإلكترونية / فوري) وبيانات التحويل التي تظهر للطلاب داخل الموقع دون أي ارتباط بواتساب.</p>
+    <div class="pay-setting-card">
+      <div class="pay-setting-top">
+        <div><h3>InstaPay</h3><small class="muted">عنوان الدفع (IPA) ورقم الموبايل المرتبط.</small></div>
+        <label class="pay-switch"><input type="checkbox" id="ps_instapay_en" ${ps.instapayEnabled?"checked":""}><span class="pay-slider"></span></label>
+      </div>
+      <div class="form-grid" style="margin-top:12px">
+        <div><label>عنوان الدفع (IPA)</label><input id="ps_instapay_ipa" dir="ltr" maxlength="120" value="${esc(ps.instapayIpa)}" placeholder="name@instapay"></div>
+        <div><label>رقم الموبايل</label><input id="ps_instapay_phone" dir="ltr" maxlength="40" value="${esc(ps.instapayPhone)}" placeholder="01000000000"></div>
+      </div>
+    </div>
+    <div class="pay-setting-card">
+      <div class="pay-setting-top">
+        <div><h3>المحافظ الإلكترونية</h3><small class="muted">أضف أو احذف أرقام فودافون كاش، اتصالات كاش، أورنج كاش، وغيرها.</small></div>
+        <label class="pay-switch"><input type="checkbox" id="ps_wallet_en" ${ps.walletEnabled?"checked":""}><span class="pay-slider"></span></label>
+      </div>
+      <div id="ps_wallets_list" class="pay-wallets-list">
+        ${(ps.walletNumbers||[]).map((w,i)=>`<div class="pay-wallet-row" data-idx="${i}">
+          <select class="pw-network">${PAY_WALLET_PRESETS.map(p=>`<option ${w.network===p?"selected":""}>${esc(p)}</option>`).join("")}</select>
+          <input class="pw-number" dir="ltr" maxlength="40" value="${esc(w.number)}" placeholder="01XXXXXXXXX">
+          <button type="button" class="btn red sm" onclick="removeWalletSettingRow(${i})">حذف</button>
+        </div>`).join("")}
+      </div>
+      <button type="button" class="btn ghost sm" style="margin-top:10px" onclick="addWalletSettingRow()">+ إضافة رقم محفظة</button>
+    </div>
+    <div class="pay-setting-card">
+      <div class="pay-setting-top">
+        <div><h3>فوري (Fawry)</h3><small class="muted">رقم/كود التاجر وتعليمات التحويل من الماكينة.</small></div>
+        <label class="pay-switch"><input type="checkbox" id="ps_fawry_en" ${ps.fawryEnabled?"checked":""}><span class="pay-slider"></span></label>
+      </div>
+      <div style="margin-top:12px">
+        <label>رقم / كود التاجر</label>
+        <input id="ps_fawry_code" dir="ltr" maxlength="60" value="${esc(ps.fawryCodeOrPhone)}" placeholder="78945">
+        <label style="margin-top:10px;display:block">تعليمات التحويل</label>
+        <textarea id="ps_fawry_inst" rows="3" maxlength="1000" placeholder="مثال: توجّه لأقرب ماكينة فوري واختر خدمة دفع برقم التاجر...">${esc(ps.fawryInstructions)}</textarea>
+      </div>
+    </div>
+    <div class="card-actions" style="margin-top:16px">
+      <button type="button" class="btn green" id="ps_save_btn" onclick="savePaymentSettingsAction()">حفظ إعدادات الدفع</button>
+      <button type="button" class="btn ghost" onclick="adminSec='enrollments';render()">مراجعة الطلبات المعلقة</button>
+    </div>
+  </div>`;
+}
+function collectPaymentSettingsFromForm(){
+  const walletNumbers=[...document.querySelectorAll("#ps_wallets_list .pay-wallet-row")].map(row=>({
+    network:String(row.querySelector(".pw-network")?.value||"فودافون كاش").trim(),
+    number:String(row.querySelector(".pw-number")?.value||"").trim()
+  })).filter(w=>w.network&&w.number);
+  return normalizePaySettings({
+    instapayEnabled:Boolean($("#ps_instapay_en")?.checked),
+    instapayIpa:$("#ps_instapay_ipa")?.value||"",
+    instapayPhone:$("#ps_instapay_phone")?.value||"",
+    walletEnabled:Boolean($("#ps_wallet_en")?.checked),
+    walletNumbers,
+    fawryEnabled:Boolean($("#ps_fawry_en")?.checked),
+    fawryCodeOrPhone:$("#ps_fawry_code")?.value||"",
+    fawryInstructions:$("#ps_fawry_inst")?.value||""
+  });
+}
+function addWalletSettingRow(){
+  const cur=collectPaymentSettingsFromForm();
+  if(cur.walletNumbers.length>=10){toast("الحد الأقصى 10 محافظ");return}
+  cur.walletNumbers.push({network:"فودافون كاش",number:""});
+  paymentSettingsState=cur;
+  if(preview){DB.paymentSettings=cur}
+  render();
+}
+function removeWalletSettingRow(idx){
+  const cur=collectPaymentSettingsFromForm();
+  cur.walletNumbers=cur.walletNumbers.filter((_,i)=>i!==idx);
+  paymentSettingsState=cur;
+  if(preview){DB.paymentSettings=cur}
+  render();
+}
+async function savePaymentSettingsAction(){
+  const btn=$("#ps_save_btn");
+  const payload=collectPaymentSettingsFromForm();
+  if(btn){btn.disabled=true;btn.textContent="جاري الحفظ…"}
+  try{
+    if(preview){
+      DB.paymentSettings=payload;
+      paymentSettingsState=payload;
+      paymentSettingsLoaded=true;
+      save();
+      toast("تم حفظ إعدادات الدفع (محلي)");
+      render();return;
+    }
+    const saved=await window.FRAME_FB.savePaymentSettings(payload);
+    paymentSettingsState=saved;
+    paymentSettingsLoaded=true;
+    toast("تم حفظ إعدادات الدفع في قاعدة البيانات");
+    render();
+  }catch(e){
+    toast("تعذّر حفظ إعدادات الدفع — تأكد من نشر قواعد Firestore");
+  }finally{
+    if(btn){btn.disabled=false;btn.textContent="حفظ إعدادات الدفع"}
+  }
 }
 function courseCard(c){const t=teacher(c.teacherId);return `<div class="card course-card"><div class="cover ${coverTone(c.id)}">${bookmark(c)}${coverArt(c)}<span class="cover-sub">${esc(c.subject)}</span><span class="cover-pkg">${esc(c.pkg)}</span></div>
 <div class="badges">${c.mandatory?'<span class="badge red">كورس إلزامي</span>':'<span class="badge grn">مرن</span>'}<span class="badge">${esc(c.grade)}</span></div>
@@ -588,16 +1363,16 @@ function courseCard(c){const t=teacher(c.teacherId);return `<div class="card cou
 async function subscribe(id){if(!session||session.role!=="student"){modal(`<h3>لازم تسجل دخول</h3><p>سجل دخولك كطالب عشان تشترك في الكورس.</p><button class="btn google-btn" onclick="closeModal();googleSignIn()">دخول بحساب جوجل</button> <button class="btn ghost" onclick="closeModal();go('login')">تسجيل الدخول</button>`);return}
 if(DB.enrollments.some(e=>e.studentId==session.id&&e.courseId==id)){toast("إنت مشترك في الكورس ده بالفعل");go("course",id);return}
 if(!preview&&!isCloudUser()){toast("سجل الدخول أولاً");return}
+if(course(id)&&Number(course(id).price)>0){
+  requestAccess(course(id));return;
+}
 if(isCloudUser()){
   try{
-    if(course(id).price>0){
-      requestAccess(course(id));return;
-    }
     const rec=await window.FRAME_FB.enrollInCourse(id,session.name);
     DB.enrollments.push(rec);toast("تم الاشتراك وحفظه في قاعدة البيانات");go("course",id);return;
   }catch(e){toast("تعذّر الاشتراك في قاعدة البيانات");return}
 }
-DB.enrollments.push({id:Date.now(),studentId:session.id,courseId:id});save();toast("تم الاشتراك بنجاح (تجريبي، بدون دفع)");go("course",id)}
+DB.enrollments.push({id:Date.now(),studentId:session.id,courseId:id});save();toast("تم الاشتراك بنجاح");go("course",id)}
 function scrollRow(id,dir){const el=document.getElementById(id);if(el)el.scrollBy({left:dir*560,behavior:"smooth"})}
 function renderCustomWidget(w){
   if(w.type==="banner"){
@@ -900,7 +1675,7 @@ if(isCloudUser()&&cloudState.hasCloudData){
     const res=await window.FRAME_FB.submitExamOrHw({courseId:cid,type:"امتحان",title:c.title,score,total:4,answer:"",pointsDelta:score*10});
     if(session)session.points=res.newPoints;
     await syncRoleFromCloud();
-    await syncPublicFromCloud();
+    await loadSecondaryPublicIfNeeded(true);
     modal(`<h3>نتيجة الامتحان: ${score} من 4</h3><p>+${score*10} نقطة (محفوظة في قاعدة البيانات)</p><button class="btn" onclick="closeModal();render()">تمام</button>`);return;
   }catch(e){toast("تعذّر حفظ النتيجة في قاعدة البيانات");return}
 }
@@ -912,7 +1687,7 @@ if(isCloudUser()&&cloudState.hasCloudData){
     const res=await window.FRAME_FB.submitExamOrHw({courseId:cid,type:"واجب",title:c.title,score:null,total:10,answer:ans,pointsDelta:5});
     if(session)session.points=res.newPoints;
     await syncRoleFromCloud();
-    await syncPublicFromCloud();
+    await loadSecondaryPublicIfNeeded(true);
     closeModal();toast("تم تسليم الواجب وحفظه +5 نقاط");return;
   }catch(e){toast("تعذّر تسليم الواجب");return}
 }
@@ -922,13 +1697,13 @@ async function askForum(cid){if(!preview&&!isCloudUser()){go("login");return}con
 if(isCloudUser()&&cloudState.hasCloudData){
   try{
     await window.FRAME_FB.postForumQuestion(cid,v);
-    await syncPublicFromCloud();
+    await loadSecondaryPublicIfNeeded(true);
     toast("تم نشر السؤال في المنتدى");return;
   }catch(e){toast("تعذّر نشر السؤال");return}
 }
 if(cloudState.hasCloudData&&!isCloudUser()){toast("سجّل دخولك بحساب جوجل لنشر سؤال");return}
 DB.forum.push({id:Date.now(),courseId:cid,author:session?session.name:"زائر",text:v,reply:""});save();render()}
-function loginPage(){if(!preview)return googleAccount();return `<div class="wrap"><div class="panel" style="max-width:480px;margin:30px auto"><h1>تسجيل الدخول</h1>${SITE().branding.showDemoButtons!==false?`<button class="btn ghost sm" onclick="demoLogin('admin')">تجربة الأدمن</button> <button class="btn ghost sm" onclick="demoLogin('teacher')">تجربة المدرس</button>`:""}
+function loginPage(){if(!preview)return googleAccount("login");return `<div class="wrap"><div class="panel" style="max-width:480px;margin:30px auto"><h1>تسجيل الدخول</h1>${SITE().branding.showDemoButtons!==false?`<button class="btn ghost sm" onclick="demoLogin('admin')">تجربة الأدمن</button> <button class="btn ghost sm" onclick="demoLogin('teacher')">تجربة المدرس</button>`:""}
 <button class="btn google-btn big-google" style="width:100%;justify-content:center;margin-bottom:14px" onclick="googleSignIn()"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/></svg><span>المتابعة بحساب جوجل</span></button>
 <div class="divider-or"><span>أو الدخول التجريبي المحلي</span></div>
 <label>رقم الموبايل</label><input id="ph" style="width:100%" placeholder="01000000001">
@@ -944,7 +1719,7 @@ const t=DB.teachers.find(x=>x.phone===ph&&x.password===pw);if(t){setSession({rol
 const s=DB.students.find(x=>x.phone===ph&&x.password===pw);if(s){if(s.status!=="مفعّل"){toast("حسابك لسه قيد المراجعة");return}setSession({role:"student",id:s.id,name:s.name});go("student");return}
 toast("بيانات الدخول غير صحيحة")}
 let regStep=1,regData={};
-function registerPage(){if(!preview)return googleAccount();const steps=[`<label>الاسم الأول</label><input id="r1"><label>الاسم الثاني</label><input id="r2"><label>الاسم الثالث</label><input id="r3"><label>الاسم الرابع</label><input id="r4">`,
+function registerPage(){if(!preview)return googleAccount("register");const steps=[`<label>الاسم الأول</label><input id="r1"><label>الاسم الثاني</label><input id="r2"><label>الاسم الثالث</label><input id="r3"><label>الاسم الرابع</label><input id="r4">`,
 `<label>رقم الموبايل</label><input id="rph"><label>الصف الدراسي</label><select id="rgr">${GRADES.map(g=>`<option>${g}</option>`).join("")}</select><label>الرقم القومي</label><input id="rnid">`,
 `<label>كلمة المرور</label><input id="rpw" type="password"><p>طلبك هيتراجع ويتفعل من الإدارة، وتقدر تتابع حالته بتسجيل الدخول.</p>`];
 return `<div class="wrap"><div class="panel modal-box" style="margin:30px auto"><h1>حساب جديد</h1>
@@ -975,7 +1750,7 @@ async function saveOwnStudentProfile(){
     try{
       await window.FRAME_FB.updateOwnProfile({name,grade});
       session.name=name;session.grade=grade;
-      await syncPublicFromCloud();
+      await loadSecondaryPublicIfNeeded(true);
       toast("تم تحديث بياناتك في قاعدة البيانات");render();return;
     }catch(e){toast("تعذّر تحديث البيانات");return}
   }
@@ -987,13 +1762,21 @@ const s=isG?{id:session.id,name:(window.FRAME_FB.profile&&window.FRAME_FB.profil
 if(!s)return loginPage();
 const my=DB.enrollments.filter(e=>e.studentId==s.id).map(e=>course(e.courseId)).filter(Boolean);
 const board=(Array.isArray(DB.leaderboard)&&DB.leaderboard.length?DB.leaderboard:[...DB.students]).slice().sort((a,b)=>(b.points||0)-(a.points||0));
-return `<div class="wrap"><h1>أهلًا ${esc(s.name)}</h1><p><span class="badge">${esc(s.grade)}</span> <span class="badge grn">${s.points||0} نقطة</span>${isG?` <span class="badge">متصل بجوجل</span>`:""}</p>
+const unverified=isG&&window.FRAME_FB.user&&!window.FRAME_FB.user.emailVerified;
+const verifyBox=unverified?`<div class="verify-banner"><span>⚠ يرجى تفعيل بريدك الإلكتروني (${esc(session.email||"")}) لتتمكن من الاشتراك وحفظ البيانات.</span><span class="card-actions"><button class="btn sm" onclick="resendVerifyAction()">إعادة إرسال الرابط</button><button class="btn green sm" onclick="checkVerifiedAction()">تحققت — تحديث</button></span></div>`:"";
+return `<div class="wrap"><h1>أهلًا ${esc(s.name)}</h1><p><span class="badge">${esc(s.grade)}</span> <span class="badge grn">${s.points||0} نقطة</span>${isG?` <span class="badge">${unverified?"بانتظار التفعيل":"حساب مفعّل"}</span>`:""}</p>${verifyBox}
 <div class="panel editor-form"><h3>تعديل بياناتي</h3><div class="form-grid"><div><label>الاسم</label><input id="spName" value="${esc(s.name)}"></div><div><label>الصف الدراسي</label><select id="spGrade">${GRADES.map(g=>`<option ${s.grade===g?"selected":""}>${g}</option>`).join("")}</select></div></div><br><button class="btn green sm" onclick="saveOwnStudentProfile()">حفظ البيانات</button></div>
-${(DB.requests||[]).map(r=>`<div class="lesson">طلب الاشتراك في ${esc(course(r.courseId)?.title)} قيد المراجعة</div>`).join("")}<h2 class="sec">كورساتي</h2>${isG?`<button class="btn ghost sm" onclick="syncRoleFromCloud()">تحديث الاشتراكات</button>`:""}<div class="grid">${my.map(courseCard).join("")||"<p>لسه مشتركتش في كورسات.</p>"}</div>
+${(DB.requests||[]).filter(r=>String(r.studentId)===String(s.id)).map(r=>{
+  const st=r.paymentStatus||"pending_verification";
+  const stMeta=PAY_STATUS_META[st]||PAY_STATUS_META.pending_verification;
+  const mMeta=r.paymentMethod&&PAY_METHOD_META[r.paymentMethod]?PAY_METHOD_META[r.paymentMethod]:null;
+  const cObj=course(r.courseId);
+  return `<div class="lesson pay-student-row"><div><b>طلب اشتراك: ${esc(cObj?.title||"كورس")}</b><div class="badges" style="margin-top:4px">${mMeta?`<span class="badge ${mMeta.cls}">${esc(mMeta.label)}</span>`:""}<span class="badge ${stMeta.cls}">${esc(stMeta.label)}</span>${(r.paymentReference||r.reference)?`<span class="badge mono" dir="ltr">${esc(r.paymentReference||r.reference)}</span>`:""}</div>${r.reviewNote?`<small class="muted" style="display:block;margin-top:4px">${esc(r.reviewNote)}</small>`:""}</div>${st==="rejected"&&cObj?`<button type="button" class="btn sm" onclick="requestAccess(course('${esc(cObj.id)}'))">إعادة إرسال الإثبات</button>`:""}</div>`;
+}).join("")}<h2 class="sec">كورساتي</h2>${isG?`<button class="btn ghost sm" onclick="syncRoleFromCloud()">تحديث الاشتراكات</button>`:""}<div class="grid">${my.map(courseCard).join("")||"<p>لسه مشتركتش في كورسات.</p>"}</div>
 <h2 class="sec">نتائجي</h2><div class="panel tbl"><table><tr><th>النوع</th><th>العنوان</th><th>النتيجة</th></tr>${DB.results.filter(r=>r.studentId==s.id).map(r=>`<tr><td>${esc(r.type)}</td><td>${esc(r.title)}</td><td>${r.score==null?"قيد التصحيح":r.score+" / "+r.total}</td></tr>`).join("")}</table></div>
 <h2 class="sec">لوحة الصدارة</h2><div class="panel">${board.map((x,i)=>`<p>${i+1}. ${esc(x.name)} — ${x.points||0} نقطة</p>`).join("")}</div></div>`}
 function modal(html){$("#modal").innerHTML=`<div class="overlay" onclick="if(event.target===this)closeModal()"><div class="modal-box">${html}</div></div>`}
-function closeModal(){const url=$("#modal form")?.objectUrl;if(url)URL.revokeObjectURL(url);$("#modal").innerHTML=""}
+function closeModal(){const url=$("#modal form")?.objectUrl;if(url)URL.revokeObjectURL(url);if(checkoutState.previewUrl){try{URL.revokeObjectURL(checkoutState.previewUrl)}catch{}checkoutState.previewUrl="";checkoutState.file=null}$("#modal").innerHTML=""}
 function searchModal(){modal(`<h3>ابحث في الكورسات</h3><input id="sq" style="width:100%" placeholder="اسم الكورس أو المادة أو المدرس" oninput="searchRes(this.value)"><div id="sres"></div>`);searchRes("");$("#sq").focus()}
 function searchRes(q){const res=DB.courses.filter(c=>(c.title+c.subject+(teacher(c.teacherId)||{}).name).includes(q));
 $("#sres").innerHTML=res.map(c=>`<p><a href="#" onclick="closeModal();go('course','${esc(c.id)}');return false">${esc(c.title)}</a> — ${c.price?c.price+" جنيه":"مجاني"}</p>`).join("")||"<p>لا نتائج.</p>"}
@@ -1047,14 +1830,219 @@ function addSubject(){formModal("إضافة مادة",[["name","المادة"],[
 function addCourse(teacherId){
   if(!DB.teachers.length){toast("أضف مدرساً أولاً");return}
   const names=DB.teachers.map((t,i)=>`${i+1}. ${t.name} — ${t.subject}`);
-  formModal("إضافة كورس",[...(teacherId?[]:[["teacherChoice","المدرس",names]]),["description","وصف الكورس"],["start","تاريخ البداية (اختياري)"],["end","تاريخ النهاية (اختياري)"],["title","عنوان الكورس"],["subject","المادة"],["grade","الصف",GRADES],["price","السعر بالجنيه"],["pkg","الباقة",["اشتراك شهري","باقة 3 شهور","باقة الترم","محاضرة واحدة","تأسيس مجاني"]],["mandatory","النوع",["مرن","إلزامي"]]],async()=>{
-  if(!fv("title").trim()||!fv("subject").trim()||!fv("price").trim()||!Number.isFinite(+fv("price"))||+fv("price")<0||+fv("price")>100000){toast("أدخل العنوان والمادة والسعر، واكتب 0 للمجاني");return}
-  const data={teacherId:teacherId||DB.teachers[names.indexOf(fv("teacherChoice"))].id,subject:fv("subject"),grade:fv("grade"),price:+fv("price"),pkg:fv("pkg"),mandatory:fv("mandatory")==="إلزامي",title:fv("title"),desc:fv("description")||fv("title"),start:fv("start"),end:fv("end"),lessons:[]};
-  if(hasPermission("manageCourses")){
-    try{const newId=await window.FRAME_FB.createCourse(data);await syncPublicFromCloud();toast("تم إضافة الكورس — أضف أول درس الآن (YouTube / PDF / فيديو)");mediaForm(newId);return}catch(e){toast("تعذّر حفظ الكورس");return}
+  const pkgs=["اشتراك شهري","باقة 3 شهور","باقة الترم","محاضرة واحدة","تأسيس مجاني"];
+  modal(`<form class="course-modal-form" data-teacher-id="${esc(teacherId||"")}" data-thumb-mode="auto_design" data-palette="0" onsubmit="event.preventDefault();submitNewCourse(this)">
+    <h3>إضافة كورس جديد</h3>
+    <fieldset>
+      ${teacherId?"":`<label>المدرس<select name="teacherChoice" onchange="refreshCourseThumbPreview(this.form)">${names.map((n,i)=>`<option value="${i}">${esc(n)}</option>`).join("")}</select></label>`}
+      <div class="form-grid">
+        <label>عنوان الكورس<input name="title" maxlength="160" required placeholder="مثال: شرح الفصل الأول - الفيزياء" oninput="refreshCourseThumbPreview(this.form)"></label>
+        <label>المادة<input name="subject" maxlength="100" required placeholder="مثال: فيزياء" oninput="refreshCourseThumbPreview(this.form)"></label>
+        <label>الصف<select name="grade" onchange="refreshCourseThumbPreview(this.form)">${GRADES.map(g=>`<option>${esc(g)}</option>`).join("")}</select></label>
+        <label>السعر بالجنيه (0 للمجاني)<input name="price" type="number" min="0" max="100000" step="1" required value="0"></label>
+        <label>الباقة<select name="pkg" onchange="refreshCourseThumbPreview(this.form)">${pkgs.map(p=>`<option>${esc(p)}</option>`).join("")}</select></label>
+        <label>النوع<select name="mandatory"><option value="مرن">مرن</option><option value="إلزامي">إلزامي</option></select></label>
+        <label>تاريخ البداية (اختياري)<input name="start" maxlength="80"></label>
+        <label>تاريخ النهاية (اختياري)<input name="end" maxlength="80"></label>
+      </div>
+      <label>وصف الكورس<textarea name="description" rows="2" maxlength="2000" placeholder="وصف مختصر لما سيتعلمه الطالب"></textarea></label>
+      <label>رابط فيديو يوتيوب (اختياري — يُضاف كأول درس تلقائيًا ويجلب الصورة المصغرة)
+        <input name="youtubeUrl" type="url" dir="ltr" placeholder="https://www.youtube.com/watch?v=... أو https://youtu.be/..." oninput="onCourseYoutubeInput(this.form)">
+        <span class="yt-status" id="courseYtStatus"></span>
+      </label>
+      <label id="firstLessonWrap" hidden>عنوان الدرس الأول (من رابط يوتيوب)<input name="firstLessonTitle" maxlength="160" placeholder="مثال: المحاضرة الأولى — مقدمة"></label>
+      <div class="thumb-section">
+        <strong>الصورة المصغرة (غلاف الكورس)</strong>
+        <div class="thumb-modes">
+          <button type="button" class="thumb-mode-btn" data-mode="auto_yt" onclick="setCourseThumbMode(this.form,'auto_yt')">تلقائي من يوتيوب</button>
+          <button type="button" class="thumb-mode-btn on" data-mode="auto_design" onclick="setCourseThumbMode(this.form,'auto_design')">توليد تصميم تلقائي</button>
+          <button type="button" class="thumb-mode-btn" data-mode="manual" onclick="setCourseThumbMode(this.form,'manual')">رفع صورة يدويًا</button>
+          <button type="button" class="thumb-mode-btn" data-mode="none" onclick="setCourseThumbMode(this.form,'none')">بدون صورة</button>
+        </div>
+        <div id="courseThumbManualWrap" hidden>
+          <input name="coverFile" type="file" accept="image/jpeg,image/png,image/webp" onchange="onCourseManualFile(this.form)">
+        </div>
+        <div class="thumb-preview-box" id="courseThumbPreview">اكتب عنوان الكورس لتوليد الصورة المصغرة</div>
+        <div class="thumb-actions" id="courseThumbDesignActions">
+          <button type="button" class="btn ghost sm" onclick="cycleCourseThumbPalette(this.form)">تغيير لون الغلاف</button>
+          <button type="button" class="btn ghost sm" onclick="refreshCourseThumbPreview(this.form)">إعادة التوليد</button>
+        </div>
+      </div>
+      <div class="card-actions">
+        <button class="btn green">حفظ الكورس</button>
+        <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+      </div>
+    </fieldset>
+    <p role="status"></p>
+  </form>`);
+  refreshCourseThumbPreview(document.querySelector(".course-modal-form"));
+}
+function selectedCourseTeacher(form){
+  const fixed=form?.dataset.teacherId;
+  if(fixed)return teacher(fixed);
+  const idx=Number(form?.elements.teacherChoice?.value)||0;
+  return DB.teachers[idx]||DB.teachers[0]||null;
+}
+function setCourseThumbMode(form,mode){
+  if(!form)return;
+  form.dataset.thumbMode=mode;
+  form.querySelectorAll(".thumb-mode-btn").forEach(b=>b.classList.toggle("on",b.dataset.mode===mode));
+  const manual=form.querySelector("#courseThumbManualWrap");
+  const designActions=form.querySelector("#courseThumbDesignActions");
+  if(manual)manual.hidden=mode!=="manual";
+  if(designActions)designActions.hidden=mode!=="auto_design";
+  refreshCourseThumbPreview(form);
+}
+function cycleCourseThumbPalette(form){
+  if(!form)return;
+  form.dataset.palette=String(((Number(form.dataset.palette)||0)+1)%THUMB_PALETTES.length);
+  refreshCourseThumbPreview(form);
+}
+function onCourseYoutubeInput(form){
+  if(!form)return;
+  const raw=form.elements.youtubeUrl.value.trim();
+  const key=youtubeId(raw);
+  const status=form.querySelector("#courseYtStatus");
+  const firstWrap=form.querySelector("#firstLessonWrap");
+  if(firstWrap)firstWrap.hidden=!key;
+  if(status){
+    if(!raw){status.textContent="";status.className="yt-status"}
+    else if(key){status.textContent="✓ تم التعرّف على فيديو يوتيوب ("+key+")";status.className="yt-status ok"}
+    else{status.textContent="الرابط غير صالح — استخدم رابط youtube.com أو youtu.be";status.className="yt-status bad"}
   }
-  DB.courses.push({id:Date.now(),...data});save();closeModal();render()
-})}
+  if(key&&form.dataset.thumbMode!=="manual"){
+    setCourseThumbMode(form,"auto_yt");
+    return;
+  }
+  if(form.dataset.thumbMode==="auto_yt")refreshCourseThumbPreview(form);
+}
+function onCourseManualFile(form){
+  if(!form)return;
+  if(form.elements.coverFile?.files[0]){
+    setCourseThumbMode(form,"manual");
+  }
+}
+async function refreshCourseThumbPreview(form){
+  if(!form)return;
+  const box=form.querySelector("#courseThumbPreview");
+  if(!box)return;
+  const mode=form.dataset.thumbMode||"auto_design";
+  if(mode==="none"){box.textContent="سيتم عرض أيقونة المادة الافتراضية";return}
+  if(mode==="auto_yt"){
+    const key=youtubeId(form.elements.youtubeUrl?.value||"");
+    if(!key){box.textContent="أدخل رابط يوتيوب بالأعلى لجلب الصورة المصغرة تلقائيًا";return}
+    box.replaceChildren();
+    const img=document.createElement("img");
+    img.alt="معاينة الصورة المصغرة من يوتيوب";
+    img.src=youtubeThumbnailUrl(key,"hqdefault");
+    box.append(img);
+    return;
+  }
+  if(mode==="manual"){
+    const file=form.elements.coverFile?.files[0];
+    if(!file){box.textContent="اختر صورة (JPEG / PNG / WebP) للمعاينة";return}
+    if(form.objectUrl)URL.revokeObjectURL(form.objectUrl);
+    form.objectUrl=URL.createObjectURL(file);
+    box.replaceChildren();
+    const img=document.createElement("img");
+    img.alt="معاينة الغلاف المرفوع";img.src=form.objectUrl;
+    box.append(img);
+    return;
+  }
+  const t=selectedCourseTeacher(form);
+  const title=form.elements.title?.value.trim()||"عنوان الكورس";
+  const subject=form.elements.subject?.value.trim()||t?.subject||"مادة دراسية";
+  const grade=form.elements.grade?.value||"";
+  const pkg=form.elements.pkg?.value||"";
+  const paletteIndex=Number(form.dataset.palette)||0;
+  const gen=await generateCourseThumbnail({title,subject,grade,pkg,teacherName:t?.name||"",paletteIndex});
+  if(form.dataset.thumbMode!=="auto_design")return;
+  box.replaceChildren();
+  const img=document.createElement("img");
+  img.alt="معاينة الغلاف المولّد";img.src=gen.dataUrl;
+  box.append(img);
+}
+async function submitNewCourse(form){
+  const el=form.elements;
+  const title=el.title.value.trim();
+  const subject=el.subject.value.trim();
+  const priceStr=el.price.value.trim();
+  const price=+priceStr;
+  const ytRaw=el.youtubeUrl.value.trim();
+  const ytId=ytRaw?youtubeId(ytRaw):"";
+  const state=form.querySelector("[role=status]");
+  const group=form.querySelector("fieldset");
+  if(!title||!subject||priceStr===""||!Number.isFinite(price)||price<0||price>100000){
+    state.textContent="أدخل العنوان والمادة والسعر الصحيح (0 للمجاني)";return;
+  }
+  if(ytRaw&&!ytId){
+    state.textContent="رابط يوتيوب غير صالح. صحّح الرابط أو اتركه فارغًا.";return;
+  }
+  const t=selectedCourseTeacher(form);
+  if(!t){state.textContent="اختر مدرسًا";return}
+  const mode=form.dataset.thumbMode||"auto_design";
+  group.disabled=true;
+  try{
+    let coverImage="",usedFallbackNote="";
+    if(mode==="auto_yt"&&ytId){
+      coverImage=youtubeThumbnailUrl(ytId,"hqdefault");
+    }else if(mode==="manual"){
+      const f=el.coverFile?.files[0];
+      if(!f||!["image/jpeg","image/png","image/webp"].includes(f.type)||f.size>10*1024*1024){
+        state.textContent="اختر صورة صالحة (JPEG / PNG / WebP حتى 10 ميجابايت)";return;
+      }
+      state.textContent="جاري تجهيز الصورة المصغرة…";
+      const compressed=await resizeImageToCover(f);
+      const res=await uploadCoverWithFallback(compressed.blob||f,compressed.dataUrl,state);
+      coverImage=res.url;
+    }else if(mode==="auto_design"){
+      state.textContent="جاري توليد الصورة المصغرة…";
+      const gen=await generateCourseThumbnail({title,subject,grade:el.grade.value,pkg:el.pkg.value,teacherName:t.name||"",paletteIndex:Number(form.dataset.palette)||0});
+      const res=await uploadCoverWithFallback(gen.blob,gen.dataUrl,state);
+      coverImage=res.url;
+    }
+    const firstTitle=el.firstLessonTitle?.value.trim()||title;
+    const data={
+      teacherId:t.id,subject,grade:el.grade.value,price,pkg:el.pkg.value,
+      mandatory:el.mandatory.value==="إلزامي",title,
+      desc:el.description.value.trim()||title,
+      start:el.start.value.trim(),end:el.end.value.trim(),
+      lessons:[],coverImage,
+    };
+    state.textContent="جاري حفظ الكورس…";
+    if(hasPermission("manageCourses")){
+      let newId="";
+      try{
+        newId=await window.FRAME_FB.createCourse(data);
+      }catch(coverErr){
+        if(coverImage){
+          console.warn("Retrying course creation without coverImage:",coverErr);
+          const {coverImage:_drop,...withoutCover}=data;
+          newId=await window.FRAME_FB.createCourse(withoutCover);
+          usedFallbackNote=" (حدّث قواعد firestore.rules لحفظ الغلاف تلقائيًا)";
+        }else{throw coverErr}
+      }
+      if(ytId&&hasPermission("manageLessons")){
+        state.textContent="جاري إضافة درس يوتيوب الأول…";
+        try{
+          await window.FRAME_FB.saveLesson(newId,firstTitle,{kind:"youtube",value:ytId},"");
+        }catch(le){console.warn("First YouTube lesson save failed:",le)}
+      }
+      await syncPublicFromCloud();
+      if(form.isConnected)closeModal();
+      toast((ytId?"تم إضافة الكورس ودرس يوتيوب والصورة المصغرة":"تم إضافة الكورس بنجاح")+usedFallbackNote);
+      return;
+    }
+    const localId=Date.now();
+    const localLessons=ytId?[{id:localId+1,title:firstTitle,parts:["شرح"],video:true,pdf:false,mediaType:"youtube"}]:[];
+    DB.courses.push({id:localId,...data,lessons:localLessons});
+    save();closeModal();render();
+    toast(ytId?"تم إضافة الكورس ودرس يوتيوب محليًا":"تم إضافة الكورس محليًا");
+  }catch(e){
+    console.error("Create course failed:",e);
+    state.textContent="تعذّر حفظ الكورس. تحقق من الاتصال والصلاحيات.";
+  }finally{group.disabled=false}
+}
 function addLesson(cid){formModal("إضافة درس",[["title","عنوان الدرس"]],async()=>{
   const c=course(cid);if(!c)return;
   const lessons=[...(c.lessons||[]),{id:Date.now(),title:fv("title"),parts:["شرح","تطبيق تفاعلي","تسليم واجب","امتحان"]}];
@@ -1066,7 +2054,7 @@ function addLesson(cid){formModal("إضافة درس",[["title","عنوان ال
 function addSession(courseIds){formModal("جلسة مباشرة",[["title","العنوان"],["when","الموعد"],["courseId","رقم الكورس",courseIds.map(String)]],async()=>{
   const data={courseId:fv("courseId"),title:fv("title"),when:fv("when")};
   if(hasPermission("manageCourses")){
-    try{await window.FRAME_FB.createSession(data);await syncPublicFromCloud();closeModal();toast("تم إضافة الجلسة");return}catch(e){toast("تعذّر حفظ الجلسة");return}
+    try{await window.FRAME_FB.createSession(data);await loadSecondaryPublicIfNeeded(true);closeModal();toast("تم إضافة الجلسة");return}catch(e){toast("تعذّر حفظ الجلسة");return}
   }
   DB.sessions.push({id:Date.now(),...data});save();closeModal();render()
 })}
@@ -1134,7 +2122,7 @@ function replyForumModal(id){
   formModal("الرد على السؤال",[["reply","الرد",null,f.reply||""]],async()=>{
     const reply=fv("reply");
     if(isCloudAdmin()){
-      try{await window.FRAME_FB.replyForumPost(id,reply);await syncPublicFromCloud();closeModal();toast("تم حفظ الرد");return}catch(e){toast("تعذّر حفظ الرد");return}
+      try{await window.FRAME_FB.replyForumPost(id,reply);await loadSecondaryPublicIfNeeded(true);closeModal();toast("تم حفظ الرد");return}catch(e){toast("تعذّر حفظ الرد");return}
     }
     f.reply=reply;save();closeModal();render();
   });
@@ -1517,10 +2505,10 @@ function renderMenusEditor(){
   </div>`;
 }
 function adminPage(){if(!preview&&!isCloudAdmin())return googleAccount();if(!guard("admin"))return `<div class="wrap"><div class="panel"><h1>لوحة تحكم الأدمن</h1><p>الصفحة دي للأدمن بس.</p><button class="btn" onclick="demoLogin('admin')">دخول أدمن تجريبي</button></div></div>`;
-const secs=[["overview","نظرة عامة"],["homeBuilder","الصفحة الرئيسية والودجات"],["branding","الهوية واللوجو والألوان"],["menus","القوائم والهيدر والفوتر"],["members","الأعضاء والصلاحيات"],["students","الطلاب وطلبات التسجيل"],["teachers","المدرسين"],["subjects","المواد والصفوف"],["courses","الكورسات والباقات"],["lessons","الدروس"],["enrollments","الاشتراكات"],["results","الواجبات والامتحانات"],["points","النقاط والصدارة"],["forum","المنتدى"],["sessions","الجلسات المباشرة"],["join","طلبات الانضمام"],["support","تذاكر الدعم"],["settings","إعدادات ونسخ احتياطي"]];
+const secs=[["overview","نظرة عامة"],["homeBuilder","الصفحة الرئيسية والودجات"],["branding","الهوية واللوجو والألوان"],["menus","القوائم والهيدر والفوتر"],["members","الأعضاء والصلاحيات"],["students","الطلاب وطلبات التسجيل"],["teachers","المدرسين"],["subjects","المواد والصفوف"],["courses","الكورسات والباقات"],["lessons","الدروس"],["enrollments","الاشتراكات وطلبات الدفع"],["paymentSettings","إعدادات الدفع"],["results","الواجبات والامتحانات"],["points","النقاط والصدارة"],["forum","المنتدى"],["sessions","الجلسات المباشرة"],["join","طلبات الانضمام"],["support","تذاكر الدعم"],["settings","إعدادات ونسخ احتياطي"]];
 let body="";
-if(adminSec==="overview")body=overviewCards([["طالب",DB.students.length],["مدرس",DB.teachers.length],["كورس",DB.courses.length],["اشتراك",DB.enrollments.length],["ودجت رئيسية",(SITE().widgets||[]).length],["تذكرة دعم",DB.support.filter(s=>s.status==="مفتوحة").length]])
-+`<div class="panel"><h3>إدارة المنصة</h3><p>${preview?"معاينة محلية":"الإدارة بحساب جوجل"}</p><div class="card-actions"><button class="btn" onclick="adminSec='teachers';render()">صور المدرسين</button><button class="btn" onclick="adminSec='courses';render()">الكورسات والباقات</button><button class="btn" onclick="adminSec='lessons';render()">الدروس والفيديوهات</button>${isCloudAdmin()?`<button class="btn green" id="seedBtn" onclick="seedCloudNow()">تعبئة محتوى تجريبي</button>`:""}</div></div>`;
+if(adminSec==="overview")body=overviewCards([["طالب",DB.students.length],["مدرس",DB.teachers.length],["كورس",DB.courses.length],["اشتراك",DB.enrollments.length],["طلب دفع معلّق",(DB.requests||[]).filter(r=>(r.paymentStatus||"pending_verification")==="pending_verification").length],["تذكرة دعم",DB.support.filter(s=>s.status==="مفتوحة").length]])
++`<div class="panel"><h3>إدارة المنصة</h3><p>${preview?"معاينة محلية":"الإدارة بحساب جوجل"}</p><div class="card-actions"><button class="btn" onclick="adminSec='paymentSettings';render()">إعدادات الدفع</button><button class="btn" onclick="adminSec='enrollments';render()">مراجعة طلبات الدفع</button><button class="btn" onclick="adminSec='courses';render()">الكورسات والباقات</button><button class="btn" onclick="adminSec='lessons';render()">الدروس والفيديوهات</button>${isCloudAdmin()?`<button class="btn green" id="seedBtn" onclick="seedCloudNow()">تعبئة محتوى تجريبي</button>`:""}</div></div>`;
 if(adminSec==="homeBuilder")body=renderHomeBuilder();
 if(adminSec==="branding")body=renderBrandingEditor();
 if(adminSec==="menus")body=renderMenusEditor();
@@ -1531,7 +2519,8 @@ if(adminSec==="teachers")body=crudTable("المدرسين",DB.teachers,[["الا
 if(adminSec==="subjects")body=crudTable("المواد",DB.subjects,[["المادة",r=>r.name],["الصف",r=>r.grade]],"addSubject()","subjects");
 if(adminSec==="courses")body=crudTable("الكورسات",DB.courses,[["العنوان",r=>r.title],["المدرس",r=>(teacher(r.teacherId)||{}).name],["الصف",r=>r.grade],["السعر",r=>r.price+" جنيه"],["الباقة",r=>r.pkg],["النوع",r=>r.mandatory?"إلزامي":"مرن"]],"addCourse()","courses");
 if(adminSec==="lessons")body=lessonManager();
-if(adminSec==="enrollments")body=(isCloudAdmin()?pendingPanel():"")+crudTable("الاشتراكات",DB.enrollments,[["الطالب",r=>r.studentName||(student(r.studentId)||{}).name],["الكورس",r=>(course(r.courseId)||{}).title]],null,"enrollments");
+if(adminSec==="enrollments")body=((preview||hasPermission("manageEnrollments"))?pendingPanel():"")+crudTable("الاشتراكات",DB.enrollments,[["الطالب",r=>r.studentName||(student(r.studentId)||{}).name],["الكورس",r=>(course(r.courseId)||{}).title]],null,"enrollments");
+if(adminSec==="paymentSettings")body=renderPaymentSettingsAdmin();
 if(adminSec==="results")body=crudTable("الواجبات والامتحانات والنتائج",DB.results,[["الطالب",r=>r.studentName||(student(r.studentId)||{}).name],["النوع",r=>r.type],["العنوان",r=>r.title],["النتيجة",r=>r.score==null?"قيد التصحيح":r.score+" / "+r.total]],null,null)
 +DB.results.filter(r=>r.score==null).map(r=>`<div class="panel">${esc(r.studentName||(student(r.studentId)||{}).name)} — ${esc(r.title)} <button class="btn sm" onclick="gradeResult('${esc(r.id)}')">تصحيح</button></div>`).join("");
 if(adminSec==="points")body=crudTable("النقاط والصدارة",(Array.isArray(DB.leaderboard)&&DB.leaderboard.length?DB.leaderboard:[...DB.students]).slice().sort((a,b)=>(b.points||0)-(a.points||0)),[["الطالب",r=>r.name],["الصف",r=>r.grade],["النقاط",r=>r.points||0]],null,null);
@@ -1574,21 +2563,49 @@ function render(){document.body.classList.toggle("dark",dark);applySiteTheme();
 const pages={home:()=>home(),courses:()=>coursesPage(),teacher:()=>teacherPage(view.id),subject:()=>subjectPage(view.id),course:()=>coursePage(view.id),login:loginPage,register:registerPage,join:joinPage,student:studentPage,admin:adminPage,teacherPanel:teacherPanel};
 $("#app").innerHTML=header()+(pages[view.name]||home)()+footer()}
 $("#supportBtn").onclick=supportModal;
-window.addEventListener("frame-fb-ready",()=>{syncPublicFromCloud()});
+let fastPublicDone=false;
+async function loadFastPublic(){
+  if(preview)return false;
+  try{
+    const r=await fetch("/api/public");
+    if(!r.ok)return false;
+    const data=await r.json();
+    if(!data||typeof data!=="object")return false;
+    fastPublicDone=true;
+    cloudState.loaded=true;cloudState.failed=false;
+    if(data.site){
+      DB.site=data.site;ensureSite(DB);
+      cloudState.hasCloudData=true;cloudState.hasSiteConfig=true;
+    }
+    if(Array.isArray(data.teachers))DB.teachers=data.teachers;
+    if(Array.isArray(data.subjects))DB.subjects=data.subjects;
+    if(Array.isArray(data.courses))DB.courses=data.courses;
+    cloudState.hasCloudData=Boolean(data.site||DB.teachers.length||DB.courses.length);
+    writePublicCache();
+    render();
+    return true;
+  }catch{return false}
+}
+window.addEventListener("frame-fb-ready",()=>{
+  if(!fastPublicDone)syncPublicFromCloud();
+  else setTimeout(()=>loadSecondaryPublicIfNeeded(false),400);
+});
 window.addEventListener("frame-auth-changed",async e=>{
   const d=e.detail||{};
   if(d.user&&d.profile){
-    session={auth:"google",role:d.isAdmin?"admin":(d.profile.role||"student"),id:d.user.uid,name:d.profile.name||d.user.displayName||"مستخدم",grade:d.profile.grade||"الثالث الثانوي",points:d.profile.points||0,email:d.user.email||""};
-    if(d.profileError)toast("تم الدخول بجوجل لكن تعذّرت مزامنة الملف الشخصي مع قاعدة البيانات");
-    await syncPublicFromCloud();
-    await syncRoleFromCloud();
+    const verified=Boolean(d.user.emailVerified);
+    session={auth:"google",role:d.isAdmin?"admin":(d.profile.role||"student"),id:d.user.uid,name:d.profile.name||d.user.displayName||"مستخدم",grade:d.profile.grade||"الثالث الثانوي",points:d.profile.points||0,email:d.user.email||"",emailVerified:verified};
+    if(d.profileError&&verified)toast("تم الدخول لكن تعذّرت مزامنة الملف الشخصي مع قاعدة البيانات");
+    if(!cloudState.loaded)await syncPublicFromCloud();
+    else loadSecondaryPublicIfNeeded(false);
+    if(verified)await syncRoleFromCloud();
     if(view.name==="login"||view.name==="register")go(d.isAdmin?"admin":"student");
     else render();
   }else if(session&&session.auth==="google"){
     session=null;clearPrivateData();render();
   }
 });
-if(window.FRAME_FB&&window.FRAME_FB.ready)syncPublicFromCloud();
+if(window.FRAME_FB&&window.FRAME_FB.ready&&!fastPublicDone)syncPublicFromCloud();
 render();
 
 function clearPrivateData(){
@@ -1596,6 +2613,12 @@ function clearPrivateData(){
   closeModal();
 }
 if(!preview){
+  loadFastPublic();
   setTimeout(()=>{if(!cloudState.loaded){cloudState.failed=true;render()}},12000);
-  import("./firebase-client.js").catch(()=>{cloudState.failed=true;render()});
+  if(hasSavedFirebaseAuth()){
+    setTimeout(()=>ensureCloudReady(),150);
+  }else{
+    const defer=()=>{if(typeof requestIdleCallback==="function")requestIdleCallback(()=>ensureCloudReady(),{timeout:3500});else setTimeout(()=>ensureCloudReady(),2200)};
+    if(document.readyState==="complete")defer();else window.addEventListener("load",defer,{once:true});
+  }
 }

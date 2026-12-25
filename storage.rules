@@ -26,5 +26,15 @@ service firebase.storage {
       allow create: if uploader() && request.resource.size <= 50 * 1024 * 1024
         && request.resource.contentType == 'application/pdf';
     }
+    match /receipts/{uid}/{file} {
+      allow get: if request.auth != null && request.auth.token.email_verified == true
+        && (request.auth.uid == uid || hasPermission('manageEnrollments'));
+      allow create: if request.auth != null && request.auth.token.email_verified == true
+        && request.auth.uid == uid
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if hasPermission('manageEnrollments')
+        || (request.auth != null && request.auth.token.email_verified == true && request.auth.uid == uid);
+    }
   }
 }

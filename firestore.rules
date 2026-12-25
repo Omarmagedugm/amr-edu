@@ -93,6 +93,47 @@ service cloud.firestore {
         && (value == '' || value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/images%2F.*'));
     }
 
+    function validCourseCover(value) {
+      return value is string && value.size() <= 150000
+        && (value == ''
+          || (value.size() <= 2048 && value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/images%2F.*'))
+          || (value.size() <= 200 && value.matches('https://(i[.]ytimg[.]com|img[.]youtube[.]com)/vi/[a-zA-Z0-9_\\-]{11}/(maxresdefault|sddefault|hqdefault|mqdefault)[.]jpg'))
+          || value.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+'));
+    }
+
+    function validReceiptUrl(value) {
+      return value is string && value.size() <= 180000
+        && (value == ''
+          || (value.size() <= 2048 && value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/receipts%2F.*'))
+          || value.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+'));
+    }
+
+    function isValidPaymentSettings(data) {
+      return data.keys().hasAll([
+          'instapayEnabled', 'instapayIpa', 'instapayPhone',
+          'walletEnabled', 'walletNumbers',
+          'fawryEnabled', 'fawryCodeOrPhone', 'fawryInstructions',
+          'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'instapayEnabled', 'instapayIpa', 'instapayPhone',
+          'walletEnabled', 'walletNumbers',
+          'fawryEnabled', 'fawryCodeOrPhone', 'fawryInstructions',
+          'updatedAt', 'updatedBy'
+        ])
+        && data.instapayEnabled is bool
+        && isBoundedStr(data.instapayIpa, 120)
+        && isBoundedStr(data.instapayPhone, 40)
+        && data.walletEnabled is bool
+        && data.walletNumbers is list && data.walletNumbers.size() <= 10
+        && (data.walletNumbers.size() == 0 || data.walletNumbers[0] is map)
+        && data.fawryEnabled is bool
+        && isBoundedStr(data.fawryCodeOrPhone, 60)
+        && isBoundedStr(data.fawryInstructions, 1000)
+        && data.updatedAt is timestamp
+        && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid;
+    }
+
     function isValidTeacher(data) {
       return data.keys().hasAll(['name', 'subject', 'grades', 'tracks', 'bio', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['name', 'subject', 'grades', 'tracks', 'bio', 'profileImage', 'coverImage', 'createdAt', 'updatedAt'])
@@ -127,7 +168,7 @@ service cloud.firestore {
     function isValidCourse(data) {
       return data.keys().hasAll(['teacherId', 'subject', 'grade', 'price', 'pkg', 'mandatory', 'title', 'desc', 'start', 'end', 'lessons', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['coverImage', 'teacherId', 'subject', 'grade', 'price', 'pkg', 'mandatory', 'title', 'desc', 'start', 'end', 'lessons', 'createdAt', 'updatedAt'])
-        && validTeacherImage(data.get('coverImage', ''), 2048)
+        && validCourseCover(data.get('coverImage', ''))
         && data.teacherId is string && isValidId(data.teacherId)
         && isNonEmptyStr(data.subject, 100)
         && isNonEmptyStr(data.grade, 80)
@@ -273,6 +314,16 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['branding', 'hero', 'steps', 'widgets', 'menus', 'updatedAt', 'updatedBy']);
       allow delete: if docId == 'config' && isAdmin();
+    }
+
+    // ===== Manual Payment Settings (Public Read, Admin Write) =====
+    match /payment_settings/{docId} {
+      allow get: if docId == 'config';
+      allow list: if false;
+      allow create, update: if docId == 'config' && isAdmin()
+        && isValidPaymentSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
 
     // ===== Teachers (Public Catalog + Isolated Private PII) =====
@@ -431,27 +482,67 @@ service cloud.firestore {
     }
 
     match /requests/{id} {
-      allow get, list: if isAdmin() || (isVerified() && existing().studentId == request.auth.uid);
+      allow get, list: if hasPermission('manageEnrollments') || (isVerified() && existing().studentId == request.auth.uid);
       allow create: if isVerified() && isValidId(id) && isValidId(incoming().courseId)
-        && incoming().keys().hasOnly(['courseId','studentId','studentName','contact','reference','createdAt'])
+        && incoming().keys().hasAll(['courseId', 'studentId', 'studentName', 'contact', 'createdAt'])
+        && incoming().keys().hasOnly(['courseId', 'studentId', 'studentName', 'contact', 'reference', 'paymentMethod', 'paymentStatus', 'paymentReference', 'receiptUrl', 'amount', 'createdAt', 'updatedAt'])
         && incoming().studentId == request.auth.uid
         && id == request.auth.uid + '_' + incoming().courseId
-        && isNonEmptyStr(incoming().studentName,120)
-        && isNonEmptyStr(incoming().contact,120)
-        && isBoundedStr(incoming().reference,80)
+        && isNonEmptyStr(incoming().studentName, 120)
+        && isNonEmptyStr(incoming().contact, 120)
+        && isBoundedStr(incoming().get('reference', ''), 120)
+        && isBoundedStr(incoming().get('paymentReference', ''), 120)
+        && validReceiptUrl(incoming().get('receiptUrl', ''))
+        && (
+          !('paymentMethod' in incoming())
+          || (
+            incoming().paymentMethod in ['instapay', 'wallet', 'fawry']
+            && incoming().get('paymentStatus', '') == 'pending_verification'
+            && (incoming().get('paymentReference', '').size() > 0 || incoming().get('receiptUrl', '').size() > 0)
+            && incoming().get('amount', -1) == get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.price
+          )
+        )
         && incoming().createdAt == request.time
+        && incoming().get('updatedAt', request.time) == request.time
         && !exists(/databases/$(database)/documents/enrollments/$(id))
         && get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.price > 0;
-      allow delete: if isAdmin();
+      allow update: if isVerified() && isValidId(id) && (
+        (
+          hasPermission('manageEnrollments')
+          && incoming().studentId == existing().studentId
+          && incoming().courseId == existing().courseId
+          && incoming().createdAt == existing().createdAt
+          && incoming().get('paymentStatus', '') in ['paid', 'rejected']
+          && isBoundedStr(incoming().get('reviewNote', ''), 300)
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'reviewNote', 'reviewedAt', 'reviewedBy', 'updatedAt'])
+        )
+        || (
+          existing().studentId == request.auth.uid
+          && existing().get('paymentStatus', '') == 'rejected'
+          && incoming().studentId == existing().studentId
+          && incoming().courseId == existing().courseId
+          && incoming().createdAt == existing().createdAt
+          && incoming().paymentMethod in ['instapay', 'wallet', 'fawry']
+          && incoming().paymentStatus == 'pending_verification'
+          && isNonEmptyStr(incoming().contact, 120)
+          && isBoundedStr(incoming().get('paymentReference', ''), 120)
+          && validReceiptUrl(incoming().get('receiptUrl', ''))
+          && (incoming().get('paymentReference', '').size() > 0 || incoming().get('receiptUrl', '').size() > 0)
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['contact', 'reference', 'paymentMethod', 'paymentStatus', 'paymentReference', 'receiptUrl', 'updatedAt'])
+        )
+      );
+      allow delete: if hasPermission('manageEnrollments');
     }
 
     // ===== Enrollments =====
     match /enrollments/{enrollmentId} {
-      allow get: if isValidId(enrollmentId) && isVerified() && (isAdmin() || existing().studentId == request.auth.uid);
-      allow list: if isVerified() && (isAdmin() || existing().studentId == request.auth.uid);
+      allow get: if isValidId(enrollmentId) && isVerified() && (hasPermission('manageEnrollments') || existing().studentId == request.auth.uid);
+      allow list: if isVerified() && (hasPermission('manageEnrollments') || existing().studentId == request.auth.uid);
       allow create: if isValidId(enrollmentId) && isVerified() && isValidEnrollment(incoming())
         && enrollmentId == incoming().studentId + '_' + incoming().courseId
-        && (isAdmin() || (incoming().studentId == request.auth.uid
+        && (hasPermission('manageEnrollments') || (incoming().studentId == request.auth.uid
           && get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.price == 0))
         && incoming().createdAt == request.time
         && exists(/databases/$(database)/documents/courses/$(incoming().courseId));

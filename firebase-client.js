@@ -1,11 +1,14 @@
-import { getStorage, ref, uploadBytesResumable, getDownloadURL } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-storage.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
-import { getAnalytics, isSupported as isAnalyticsSupported } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-analytics.js';
 import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  updateProfile,
   signOut,
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
 import {
@@ -42,7 +45,8 @@ const OperationType = Object.freeze({
 let app = null;
 let auth = null;
 let db = null;
-let storage;
+let storage = null;
+let storageMod = null;
 let analytics = null;
 let activeStorageBucket = '';
 let googleProvider = null;
@@ -51,6 +55,28 @@ let currentProfile = null;
 let isAdminUser = false;
 let authReady = false;
 let configLoaded = false;
+let pendingProfile = null;
+const PENDING_REG_KEY = 'frame_pending_reg_v1';
+
+function readPendingProfile() {
+  if (pendingProfile) return pendingProfile;
+  try {
+    const raw = sessionStorage.getItem(PENDING_REG_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePendingProfile(data) {
+  pendingProfile = data || null;
+  try {
+    if (data) sessionStorage.setItem(PENDING_REG_KEY, JSON.stringify(data));
+    else sessionStorage.removeItem(PENDING_REG_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function handleFirestoreError(error, operationType, path) {
   const errInfo = {
@@ -140,6 +166,24 @@ function hasPermission(permission) {
 
 async function ensureUserProfile(user) {
   const uid = user.uid;
+  const pending = readPendingProfile();
+  if (!user.emailVerified) {
+    return {
+      profile: {
+        id: uid,
+        userId: uid,
+        name: str(pending?.name || user.displayName || user.email?.split('@')[0] || 'طالب جديد', 120),
+        grade: str(pending?.grade || 'الثالث الثانوي', 80),
+        role: 'student',
+        permissions: [],
+        status: 'مفعّل',
+        points: 0,
+        photoURL: str(user.photoURL || '', 500),
+        emailVerified: false,
+      },
+      isAdmin: false,
+    };
+  }
   const userRef = doc(db, 'users', uid);
   const privRef = doc(db, 'users', uid, 'private', 'info');
   const lbRef = doc(db, 'leaderboard', uid);
@@ -154,10 +198,13 @@ async function ensureUserProfile(user) {
   const adminFlag = await checkIsAdmin(user);
 
   if (!snap.exists()) {
+    const chosenName = str(pending?.name || user.displayName || user.email?.split('@')[0] || 'طالب جديد', 120);
+    const chosenGrade = str(pending?.grade || 'الثالث الثانوي', 80);
+    const chosenPhone = str(pending?.phone || '', 40);
     const profileData = {
       userId: uid,
-      name: str(user.displayName || user.email?.split('@')[0] || 'طالب جديد', 120),
-      grade: 'الثالث الثانوي',
+      name: chosenName,
+      grade: chosenGrade,
       role: adminFlag ? 'admin' : 'student',
       permissions: adminFlag ? ['manageCourses', 'manageLessons', 'manageMembers', 'manageEnrollments', 'manageSupport'] : [],
       status: 'مفعّل',
@@ -184,25 +231,44 @@ async function ensureUserProfile(user) {
     try {
       await setDoc(privRef, {
         email: str(user.email || '', 160),
-        phone: '',
+        phone: chosenPhone,
         updatedAt: serverTimestamp(),
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `users/${uid}/private/info`);
     }
-    const fresh = await getDoc(userRef);
-    return { profile: { id: fresh.id, ...fresh.data() }, isAdmin: adminFlag };
+    savePendingProfile(null);
+    return {
+      profile: {
+        id: uid,
+        userId: uid,
+        name: profileData.name,
+        grade: profileData.grade,
+        role: profileData.role,
+        permissions: profileData.permissions,
+        status: profileData.status,
+        points: 0,
+        photoURL: profileData.photoURL,
+        emailVerified: true,
+      },
+      isAdmin: adminFlag,
+    };
   }
 
-  const existing = { id: snap.id, ...snap.data() };
+  const existing = { id: snap.id, ...snap.data(), emailVerified: true };
   try {
+    const emailStr = str(user.email || '', 160);
+    const phonePending = str(pending?.phone || '', 40);
     const privSnap = await getDoc(privRef);
-    const existingPhone = privSnap.exists() ? str(privSnap.data().phone || '', 40) : '';
-    await setDoc(privRef, {
-      email: str(user.email || '', 160),
-      phone: existingPhone,
-      updatedAt: serverTimestamp(),
-    });
+    const prev = privSnap.exists() ? privSnap.data() : null;
+    if (!prev || prev.email !== emailStr || (phonePending && !prev.phone)) {
+      await setDoc(privRef, {
+        email: emailStr,
+        phone: phonePending || (prev ? str(prev.phone || '', 40) : ''),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    if (pending) savePendingProfile(null);
   } catch {
     // Non-fatal if private info update is skipped
   }
@@ -216,35 +282,52 @@ async function loadPublicData() {
     teachers: [],
     subjects: [],
     courses: [],
-    sessions: [],
-    forum: [],
-    leaderboard: [],
   };
-  try {
-    const siteSnap = await getDoc(doc(db, 'site', 'config'));
-    if (siteSnap.exists()) {
-      result.site = siteSnap.data();
-    }
-  } catch (error) {
-    const code = error && error.code ? String(error.code) : '';
-    const msg = String(error?.message || '');
-    if (code === 'unavailable' || msg.includes('the client is offline')) {
-      const offlineErr = new Error('Firestore database is offline or not enabled for this project.');
-      offlineErr.code = 'unavailable';
-      throw offlineErr;
-    }
-    if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
-      const permErr = new Error('Firestore rules have not been published yet for this project.');
-      permErr.code = 'permission-denied';
-      throw permErr;
-    }
-    handleFirestoreError(error, OperationType.GET, 'site/config');
-  }
 
-  const specs = [
+  const siteTask = getDoc(doc(db, 'site', 'config')).then(
+    (siteSnap) => {
+      if (siteSnap.exists()) result.site = siteSnap.data();
+    },
+    (error) => {
+      const code = error && error.code ? String(error.code) : '';
+      const msg = String(error?.message || '');
+      if (code === 'unavailable' || msg.includes('the client is offline')) {
+        const offlineErr = new Error('Firestore database is offline or not enabled for this project.');
+        offlineErr.code = 'unavailable';
+        throw offlineErr;
+      }
+      if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+        const permErr = new Error('Firestore rules have not been published yet for this project.');
+        permErr.code = 'permission-denied';
+        throw permErr;
+      }
+      handleFirestoreError(error, OperationType.GET, 'site/config');
+    }
+  );
+
+  const coreSpecs = [
     ['teachers', 50],
     ['subjects', 50],
     ['courses', 50],
+  ];
+  await Promise.all([
+    siteTask,
+    ...coreSpecs.map(async ([colName, maxDocs]) => {
+      try {
+        const snap = await getDocs(query(collection(db, colName), limit(maxDocs)));
+        result[colName] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, colName);
+      }
+    }),
+  ]);
+  return result;
+}
+
+async function loadSecondaryPublicData() {
+  if (!db) return null;
+  const result = { sessions: [], forum: [], leaderboard: [] };
+  const specs = [
     ['sessions', 50],
     ['forum', 100],
     ['leaderboard', 100],
@@ -254,8 +337,8 @@ async function loadPublicData() {
       try {
         const snap = await getDocs(query(collection(db, colName), limit(maxDocs)));
         result[colName] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      } catch (error) {
-        handleFirestoreError(error, OperationType.LIST, colName);
+      } catch {
+        // Non-fatal background fetch
       }
     })
   );
@@ -270,7 +353,7 @@ async function loadRoleData() {
   const out = { enrollments: [], results: [], users: [], support: [], join: [] };
   try {
     const requests = collection(db,'requests');
-    const pending = await getDocs(isAdminUser ? requests : query(requests,where('studentId','==',uid)));
+    const pending = await getDocs(hasPermission('manageEnrollments') ? requests : query(requests,where('studentId','==',uid)));
     out.requests = pending.docs.map(d=>({id:d.id,...d.data()}));
   } catch { out.requestsUnavailable=true; out.requests=[]; }
   try {
@@ -328,8 +411,71 @@ async function signInWithGoogle() {
   return signInWithPopup(auth, googleProvider);
 }
 
+async function signInWithEmail(email, password) {
+  if (!auth) throw new Error('Firebase غير جاهز بعد.');
+  return signInWithEmailAndPassword(auth, String(email || '').trim(), String(password || ''));
+}
+
+async function registerWithEmail({ email, password, name, phone, grade }) {
+  if (!auth) throw new Error('Firebase غير جاهز بعد.');
+  const cleanEmail = String(email || '').trim();
+  const cleanName = str(String(name || '').trim(), 120);
+  const cleanPhone = str(String(phone || '').trim(), 40);
+  const cleanGrade = str(String(grade || 'الثالث الثانوي').trim(), 80);
+  savePendingProfile({ name: cleanName, phone: cleanPhone, grade: cleanGrade });
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, String(password || ''));
+    if (cleanName) {
+      try {
+        await updateProfile(cred.user, { displayName: cleanName });
+      } catch {
+        // Non-fatal
+      }
+    }
+    try {
+      await sendEmailVerification(cred.user);
+    } catch {
+      // Non-fatal if sending verification email is throttled
+    }
+    return cred;
+  } catch (err) {
+    savePendingProfile(null);
+    throw err;
+  }
+}
+
+async function resendVerificationEmail() {
+  if (!auth || !auth.currentUser) throw new Error('سجّل الدخول أولاً');
+  return sendEmailVerification(auth.currentUser);
+}
+
+async function resetPasswordByEmail(email) {
+  if (!auth) throw new Error('Firebase غير جاهز بعد.');
+  return sendPasswordResetEmail(auth, String(email || '').trim());
+}
+
+async function refreshAuthUser() {
+  if (!auth || !auth.currentUser) return false;
+  await auth.currentUser.reload();
+  await auth.currentUser.getIdToken(true);
+  const user = auth.currentUser;
+  if (user.emailVerified) {
+    const res = await ensureUserProfile(user);
+    currentUser = user;
+    currentProfile = res.profile;
+    isAdminUser = res.isAdmin;
+    window.dispatchEvent(
+      new CustomEvent('frame-auth-changed', {
+        detail: { user: currentUser, profile: currentProfile, isAdmin: isAdminUser, profileError: '' },
+      })
+    );
+  }
+  return Boolean(user.emailVerified);
+}
+
 async function signOutGoogle() {
   if (!auth) return;
+  savePendingProfile(null);
   return signOut(auth);
 }
 
@@ -624,9 +770,20 @@ async function submitJoin(payload) {
   }
 }
 
+async function ensureStorage() {
+  if (!storageMod) {
+    storageMod = await import('https://www.gstatic.com/firebasejs/11.4.0/firebase-storage.js');
+  }
+  if (!storage) {
+    storage = storageMod.getStorage(app);
+  }
+  return storageMod;
+}
+
 // The public course document contains only lesson names and IDs.
 async function uploadMedia(file, kind, progress) {
   if (!hasPermission(kind === 'videos' ? 'manageLessons' : 'manageCourses')) throw new Error('Permission required');
+  const { ref, uploadBytesResumable, getDownloadURL } = await ensureStorage();
   const target = ref(storage, kind + '/' + crypto.randomUUID());
   const task = uploadBytesResumable(target, file, { contentType: file.type });
   await new Promise((resolve, reject) => task.on('state_changed',
@@ -664,22 +821,199 @@ async function saveCourseCover(cid, coverImage) {
   if (!hasPermission('manageCourses')) throw new Error('Permission required');
   await updateDoc(doc(db,'courses',String(cid)), { coverImage, updatedAt:serverTimestamp() });
 }
-async function requestEnrollment(courseId, contact, reference) {
-  if (!currentUser || !currentProfile) throw new Error('Login required');
-  const id = currentUser.uid + '_' + courseId;
-  const rec = { studentId:currentUser.uid, studentName:currentProfile.name, courseId, contact, reference, createdAt:serverTimestamp() };
-  await setDoc(doc(db,'requests',id),rec);
-  return {id,...rec};
+const PAYMENT_METHODS = ['instapay', 'wallet', 'fawry'];
+const DEFAULT_PAYMENT_SETTINGS = Object.freeze({
+  instapayEnabled: false,
+  instapayIpa: '',
+  instapayPhone: '',
+  walletEnabled: false,
+  walletNumbers: [],
+  fawryEnabled: false,
+  fawryCodeOrPhone: '',
+  fawryInstructions: '',
+});
+
+function normalizePaymentSettings(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const walletNumbers = Array.isArray(src.walletNumbers)
+    ? src.walletNumbers
+        .slice(0, 10)
+        .map((item) => ({
+          network: str(item?.network || 'فودافون كاش', 60).trim(),
+          number: str(item?.number || '', 40).trim(),
+        }))
+        .filter((w) => w.network && w.number)
+    : [];
+  return {
+    instapayEnabled: Boolean(src.instapayEnabled),
+    instapayIpa: str(src.instapayIpa || '', 120).trim(),
+    instapayPhone: str(src.instapayPhone || '', 40).trim(),
+    walletEnabled: Boolean(src.walletEnabled),
+    walletNumbers,
+    fawryEnabled: Boolean(src.fawryEnabled),
+    fawryCodeOrPhone: str(src.fawryCodeOrPhone || '', 60).trim(),
+    fawryInstructions: str(src.fawryInstructions || '', 1000).trim(),
+  };
 }
-async function reviewEnrollment(id, approve) {
+
+async function loadPaymentSettings() {
+  if (!db) return { ...DEFAULT_PAYMENT_SETTINGS };
+  try {
+    const snap = await getDoc(doc(db, 'payment_settings', 'config'));
+    if (!snap.exists()) return { ...DEFAULT_PAYMENT_SETTINGS };
+    return normalizePaymentSettings(snap.data());
+  } catch (err) {
+    console.warn('Could not load payment settings:', err?.message || err);
+    return { ...DEFAULT_PAYMENT_SETTINGS };
+  }
+}
+
+async function savePaymentSettings(settings) {
+  if (!db || !currentUser || !isAdminUser) throw new Error('Admin required');
+  const clean = normalizePaymentSettings(settings);
+  const payload = {
+    ...clean,
+    updatedAt: serverTimestamp(),
+    updatedBy: currentUser.uid,
+  };
+  try {
+    await setDoc(doc(db, 'payment_settings', 'config'), payload);
+    return clean;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'payment_settings/config');
+  }
+}
+
+async function uploadReceipt(file, progress) {
+  if (!currentUser || !currentUser.emailVerified) throw new Error('Verified login required');
+  if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new Error('صيغة الإيصال غير مدعومة (JPG / PNG / WebP)');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('حجم صورة الإيصال يجب ألا يتجاوز 5 ميجابايت');
+  }
+  const { ref, uploadBytesResumable, getDownloadURL } = await ensureStorage();
+  const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+  const target = ref(storage, `receipts/${currentUser.uid}/${crypto.randomUUID()}.${ext}`);
+  const task = uploadBytesResumable(target, file, { contentType: file.type });
+  await new Promise((resolve, reject) =>
+    task.on(
+      'state_changed',
+      (s) => progress?.(Math.round((100 * s.bytesTransferred) / s.totalBytes)),
+      reject,
+      resolve
+    )
+  );
+  return getDownloadURL(target);
+}
+
+async function requestEnrollment(courseId, contactOrPayload, legacyRef) {
+  if (!currentUser || !currentProfile) throw new Error('Login required');
+  const cid = safeId(courseId, 'c');
+  const id = `${currentUser.uid}_${cid}`;
+  const reqRef = doc(db, 'requests', id);
+
+  if (contactOrPayload && typeof contactOrPayload === 'object') {
+    const method = String(contactOrPayload.paymentMethod || '').trim();
+    if (!PAYMENT_METHODS.includes(method)) throw new Error('اختر وسيلة دفع صالحة');
+    const paymentReference = str(contactOrPayload.paymentReference || '', 120).trim();
+    const receiptUrl = str(contactOrPayload.receiptUrl || '', 180000).trim();
+    if (!paymentReference && !receiptUrl) {
+      throw new Error('أدخل رقم المرجع أو ارفع صورة الإيصال على الأقل');
+    }
+    const contact = str(contactOrPayload.contact || currentUser.email || '', 120).trim();
+    if (!contact) throw new Error('أدخل بيانات التواصل');
+    const amount = Math.max(0, Number(contactOrPayload.amount) || 0);
+
+    let existingSnap = null;
+    try {
+      existingSnap = await getDoc(reqRef);
+    } catch {
+      existingSnap = null;
+    }
+
+    if (existingSnap && existingSnap.exists()) {
+      const prev = existingSnap.data();
+      if (prev.paymentStatus !== 'rejected') {
+        throw new Error('لديك طلب دفع بالفعل لهذا الكورس');
+      }
+      const patch = {
+        contact,
+        reference: paymentReference,
+        paymentMethod: method,
+        paymentStatus: 'pending_verification',
+        paymentReference,
+        receiptUrl,
+        updatedAt: serverTimestamp(),
+      };
+      try {
+        await updateDoc(reqRef, patch);
+        return { id, ...prev, ...patch };
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `requests/${id}`);
+      }
+    }
+
+    const rec = {
+      studentId: currentUser.uid,
+      studentName: str(currentProfile.name || 'طالب', 120),
+      courseId: cid,
+      contact,
+      reference: paymentReference,
+      paymentMethod: method,
+      paymentStatus: 'pending_verification',
+      paymentReference,
+      receiptUrl,
+      amount,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(reqRef, rec);
+      return { id, ...rec };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `requests/${id}`);
+    }
+  }
+
+  const rec = {
+    studentId: currentUser.uid,
+    studentName: str(currentProfile.name || 'طالب', 120),
+    courseId: cid,
+    contact: str(contactOrPayload || '', 120),
+    reference: str(legacyRef || '', 120),
+    createdAt: serverTimestamp(),
+  };
+  await setDoc(reqRef, rec);
+  return { id, ...rec };
+}
+
+async function reviewEnrollment(id, approve, note = '') {
   if (!hasPermission('manageEnrollments')) throw new Error('Permission required');
-  const pending=doc(db,'requests',id);
-  await runTransaction(db,async tx=>{
-    const r=(await tx.get(pending)).data();
+  const reqId = String(id);
+  const pending = doc(db, 'requests', reqId);
+  const status = approve ? 'paid' : 'rejected';
+  const cleanNote = str(note || '', 300).trim();
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(pending);
+    const r = snap.exists() ? snap.data() : null;
     if (!r) throw new Error('Request unavailable');
-    const {studentId,studentName,courseId}=r;
-    if(approve) tx.set(doc(db,'enrollments',id),{studentId,studentName,courseId,createdAt:serverTimestamp()});
-    tx.delete(pending);
+    const { studentId, studentName, courseId } = r;
+    if (approve) {
+      tx.set(doc(db, 'enrollments', reqId), {
+        studentId,
+        studentName,
+        courseId,
+        createdAt: serverTimestamp(),
+      });
+    }
+    tx.update(pending, {
+      paymentStatus: status,
+      reviewNote: cleanNote,
+      reviewedAt: serverTimestamp(),
+      reviewedBy: currentUser.uid,
+      updatedAt: serverTimestamp(),
+    });
   });
 }
 async function updateTeacherImages(id, images) {
@@ -734,22 +1068,25 @@ async function createSubject(data) {
 async function createCourse(data) {
   if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
   const id = `c_${Date.now()}`;
+  const payload = {
+    teacherId: safeId(data.teacherId, 't'),
+    subject: str(data.subject, 100),
+    grade: str(data.grade, 80),
+    price: Math.max(0, Math.min(100000, Number(data.price) || 0)),
+    pkg: str(data.pkg, 100),
+    mandatory: Boolean(data.mandatory),
+    title: str(data.title, 160),
+    desc: str(data.desc || 'وصف الكورس', 2000),
+    start: str(data.start || '', 80),
+    end: str(data.end || '', 80),
+    lessons: Array.isArray(data.lessons) ? data.lessons.slice(0, 50) : [],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  const cover = str(data.coverImage || '', 150000).trim();
+  if (cover) payload.coverImage = cover;
   try {
-    await setDoc(doc(db, 'courses', id), {
-      teacherId: safeId(data.teacherId, 't'),
-      subject: str(data.subject, 100),
-      grade: str(data.grade, 80),
-      price: Math.max(0, Math.min(100000, Number(data.price) || 0)),
-      pkg: str(data.pkg, 100),
-      mandatory: Boolean(data.mandatory),
-      title: str(data.title, 160),
-      desc: str(data.desc || 'وصف الكورس', 2000),
-      start: str(data.start || '', 80),
-      end: str(data.end || '', 80),
-      lessons: Array.isArray(data.lessons) ? data.lessons.slice(0, 50) : [],
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'courses', id), payload);
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `courses/${id}`);
@@ -912,27 +1249,18 @@ async function init() {
     });
     app = initializeApp(cfg);
     activeStorageBucket = String(cfg.storageBucket || '');
-    storage = getStorage(app);
     auth = getAuth(app);
-    try {
-      db = cfg.firestoreDatabaseId
-        ? initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, cfg.firestoreDatabaseId)
-        : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
-    } catch {
-      db = cfg.firestoreDatabaseId ? getFirestore(app, cfg.firestoreDatabaseId) : getFirestore(app);
-    }
+    db = cfg.firestoreDatabaseId ? getFirestore(app, cfg.firestoreDatabaseId) : getFirestore(app);
     if (cfg.measurementId) {
-      isAnalyticsSupported()
-        .then((supported) => {
-          if (supported) analytics = getAnalytics(app);
-        })
-        .catch(() => {});
+      setTimeout(() => {
+        import('https://www.gstatic.com/firebasejs/11.4.0/firebase-analytics.js')
+          .then(({ getAnalytics, isSupported }) => isSupported().then((ok) => { if (ok) analytics = getAnalytics(app); }))
+          .catch(() => {});
+      }, 2000);
     }
     googleProvider = new GoogleAuthProvider();
     googleProvider.setCustomParameters({ prompt: 'select_account' });
     configLoaded = true;
-
-    testConnection();
 
     const api = {
       OperationType,
@@ -960,8 +1288,14 @@ async function init() {
         return analytics;
       },
       signInWithGoogle,
+      signInWithEmail,
+      registerWithEmail,
+      resendVerificationEmail,
+      resetPasswordByEmail,
+      refreshAuthUser,
       signOutGoogle,
       loadPublicData,
+      loadSecondaryPublicData,
       loadRoleData,
       saveSiteConfig,
       seedInitialData,
@@ -973,7 +1307,8 @@ async function init() {
       submitSupport,
       submitJoin,
       createTeacher,
-      uploadMedia, saveLesson, readLesson, saveCourseCover, requestEnrollment, reviewEnrollment,
+      uploadMedia, uploadReceipt, saveLesson, readLesson, saveCourseCover,
+      loadPaymentSettings, savePaymentSettings, requestEnrollment, reviewEnrollment,
       updateTeacherImages,
       createSubject,
       createCourse,
