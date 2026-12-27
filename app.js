@@ -165,14 +165,21 @@ function isCloudUser(){return Boolean(session&&session.auth==="google"&&window.F
 function isCloudAdmin(){return Boolean(session&&session.auth==="google"&&window.FRAME_FB&&window.FRAME_FB.isAdmin)}
 function hasPermission(permission){return isCloudAdmin()||Boolean(session&&session.auth==="google"&&window.FRAME_FB?.hasPermission?.(permission))}
 let fbImportPromise=null;
+const AUTH_HINT_KEY="frame_auth_hint";
 function ensureCloudReady(){
   if(preview)return Promise.resolve(false);
   if(isCloudReady())return Promise.resolve(true);
   if(!fbImportPromise){
+    if(!window.__FRAME_CFG_PROMISE){
+      window.__FRAME_CFG_PROMISE=fetch("/firebase-applet-config.json").then(r=>{
+        if(!r.ok)throw new Error("Missing firebase-applet-config.json");
+        return r.json();
+      }).catch(()=>{window.__FRAME_CFG_PROMISE=null;return null});
+    }
     fbImportPromise=new Promise((resolve)=>{
       const done=()=>resolve(isCloudReady());
       window.addEventListener("frame-fb-ready",done,{once:true});
-      import("./firebase-client.js").catch(()=>{
+      import("./firebase-client.js?v=20261227a").catch(()=>{
         fbImportPromise=null;
         if(!cloudState.loaded){cloudState.failed=true;render()}
         resolve(false);
@@ -183,6 +190,7 @@ function ensureCloudReady(){
 }
 function hasSavedFirebaseAuth(){
   try{
+    if(localStorage.getItem(AUTH_HINT_KEY)==="1")return true;
     for(let i=0;i<localStorage.length;i++){
       if(String(localStorage.key(i)||"").startsWith("firebase:authUser:"))return true;
     }
@@ -228,8 +236,13 @@ function navBtnHtml(label,target,url,cls){
   const dest=NAV_TARGETS.some(x=>x[0]===target&&x[0]!=="url"&&x[0]!=="support")?target:"home";
   return `<button class="${cls||"btn"}" onclick="go('${dest}')">${esc(label)}</button>`;
 }
-function toast(m){const t=$("#toast");t.textContent=m;t.style.display="block";setTimeout(()=>t.style.display="none",3200)}
-function go(name,id){if(name==="home")resetCatalog();if(name==="course")courseTab="about";view={name,id};window.scrollTo(0,0);render()}
+function toast(m){const t=$("#toast");if(!t)return;t.textContent=m;t.style.display="block";clearTimeout(t._timer);t._timer=setTimeout(()=>t.style.display="none",3200)}
+function go(name,id){
+  if(!preview&&["login","register","admin","teacherPanel","student","join"].includes(name))ensureCloudReady();
+  if(name==="home")resetCatalog();
+  if(name==="course")courseTab="about";
+  view={name,id};window.scrollTo(0,0);render()
+}
 function setSession(s){if(!preview)return;session=s;localStorage.setItem("frame_session",JSON.stringify(s));render()}
 function applySiteTheme(){
   const b=SITE().branding,r=document.documentElement.style;
@@ -363,6 +376,8 @@ async function checkVerifiedAction(){
   }catch{toast("تعذّر تحديث حالة الحساب")}
 }
 async function logout(){
+  try{localStorage.removeItem(AUTH_HINT_KEY)}catch{}
+  paymentSettingsLoaded=false;paymentSettingsState=null;
   if(session&&session.auth==="google"&&window.FRAME_FB){
     try{await window.FRAME_FB.signOutGoogle()}catch(e){}
   }
@@ -865,6 +880,7 @@ function lessonManager(){
 }
 function switchAuthTab(tab){authTab=tab==="register"?"register":"login";if($("#modal .account-box"))modal(googleAccount(authTab));else render()}
 function googleAccount(defaultTab){
+  if(!preview)ensureCloudReady();
   const tab=defaultTab||authTab||"login";
   const gSvg=`<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/></svg>`;
   return `<div class="wrap"><div class="panel account-box">
@@ -1450,7 +1466,7 @@ function savedKey(){
   return "frame_saved_"+(session ? session.role+"_"+session.id : "visitor");
 }
 function savedCourses(){
-  return new Set(JSON.parse(localStorage.getItem(savedKey())||"[]"));
+  try{const arr=JSON.parse(localStorage.getItem(savedKey())||"[]");return new Set(Array.isArray(arr)?arr:[])}catch{return new Set()}
 }
 function bookmark(c){
   const saved=savedCourses().has(String(c.id));
@@ -2097,7 +2113,7 @@ async function saveMemberAccess(form){
   if(id===session?.id&&role!=="admin"){toast("لا يمكن إزالة صلاحيات حسابك من الجلسة الحالية");return}
   const member=(DB.members||DB.students||[]).find(x=>String(x.id)===id);
   if(isCloudAdmin()){
-    try{await window.FRAME_FB.updateMemberAccess(id,{role,status,permissions});await syncRoleFromCloud();closeModal();toast("تم تحديث الدور والصلاحيات");return}catch(e){toast("تعذّر تحديث العضو. تأكد أن UID لحساب موجود");return}
+    try{await window.FRAME_FB.updateMemberAccess(id,{role,status,permissions});await syncRoleFromCloud();closeModal();toast("تم تحديث الدور والصلاحيات");return}catch(e){const m=String(e?.message||"");toast(m&&!m.startsWith("{")?m:"تعذّر تحديث العضو. تأكد أن UID لحساب موجود");return}
   }
   if(!preview){toast("سجّل الدخول بحساب الأدمن أولاً");return}
   if(!member){toast("في المعاينة اختر عضوًا موجودًا من القائمة");return}
@@ -2590,19 +2606,24 @@ window.addEventListener("frame-fb-ready",()=>{
   if(!fastPublicDone)syncPublicFromCloud();
   else setTimeout(()=>loadSecondaryPublicIfNeeded(false),400);
 });
-window.addEventListener("frame-auth-changed",async e=>{
+window.addEventListener("frame-auth-changed",e=>{
   const d=e.detail||{};
   if(d.user&&d.profile){
     const verified=Boolean(d.user.emailVerified);
-    session={auth:"google",role:d.isAdmin?"admin":(d.profile.role||"student"),id:d.user.uid,name:d.profile.name||d.user.displayName||"مستخدم",grade:d.profile.grade||"الثالث الثانوي",points:d.profile.points||0,email:d.user.email||"",emailVerified:verified};
+    const role=d.isAdmin?"admin":(d.profile.role||"student");
+    try{localStorage.setItem(AUTH_HINT_KEY,"1")}catch{}
+    session={auth:"google",role,id:d.user.uid,name:d.profile.name||d.user.displayName||"مستخدم",grade:d.profile.grade||"الثالث الثانوي",points:d.profile.points||0,email:d.user.email||"",emailVerified:verified};
     if(d.profileError&&verified)toast("تم الدخول لكن تعذّرت مزامنة الملف الشخصي مع قاعدة البيانات");
-    if(!cloudState.loaded)await syncPublicFromCloud();
-    else loadSecondaryPublicIfNeeded(false);
-    if(verified)await syncRoleFromCloud();
-    if(view.name==="login"||view.name==="register")go(d.isAdmin?"admin":"student");
+    if(view.name==="login"||view.name==="register")go(role==="admin"?"admin":role==="teacher"?"teacherPanel":"student");
     else render();
-  }else if(session&&session.auth==="google"){
-    session=null;clearPrivateData();render();
+    if(!cloudState.loaded)syncPublicFromCloud();
+    else loadSecondaryPublicIfNeeded(false);
+    if(verified)syncRoleFromCloud();
+  }else{
+    try{localStorage.removeItem(AUTH_HINT_KEY)}catch{}
+    if(session&&session.auth==="google"){
+      session=null;clearPrivateData();render();
+    }
   }
 });
 if(window.FRAME_FB&&window.FRAME_FB.ready&&!fastPublicDone)syncPublicFromCloud();
@@ -2610,13 +2631,14 @@ render();
 
 function clearPrivateData(){
   for(const key of ["students","results","support","join","enrollments","requests"])DB[key]=[];
+  paymentSettingsLoaded=false;paymentSettingsState=null;
   closeModal();
 }
 if(!preview){
   loadFastPublic();
   setTimeout(()=>{if(!cloudState.loaded){cloudState.failed=true;render()}},12000);
   if(hasSavedFirebaseAuth()){
-    setTimeout(()=>ensureCloudReady(),150);
+    ensureCloudReady();
   }else{
     const defer=()=>{if(typeof requestIdleCallback==="function")requestIdleCallback(()=>ensureCloudReady(),{timeout:3500});else setTimeout(()=>ensureCloudReady(),2200)};
     if(document.readyState==="complete")defer();else window.addEventListener("load",defer,{once:true});

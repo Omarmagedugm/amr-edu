@@ -13,7 +13,6 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
 import {
   getFirestore,
-  initializeFirestore,
   collection,
   doc,
   getDoc,
@@ -189,13 +188,17 @@ async function ensureUserProfile(user) {
   const lbRef = doc(db, 'leaderboard', uid);
 
   let snap;
+  let adminFlag = false;
   try {
-    snap = await getDoc(userRef);
+    const [userSnap, adminRes] = await Promise.all([
+      getDoc(userRef),
+      checkIsAdmin(user),
+    ]);
+    snap = userSnap;
+    adminFlag = adminRes;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `users/${uid}`);
   }
-
-  const adminFlag = await checkIsAdmin(user);
 
   if (!snap.exists()) {
     const chosenName = str(pending?.name || user.displayName || user.email?.split('@')[0] || 'طالب جديد', 120);
@@ -256,21 +259,27 @@ async function ensureUserProfile(user) {
   }
 
   const existing = { id: snap.id, ...snap.data(), emailVerified: true };
-  try {
-    const emailStr = str(user.email || '', 160);
-    const phonePending = str(pending?.phone || '', 40);
-    const privSnap = await getDoc(privRef);
-    const prev = privSnap.exists() ? privSnap.data() : null;
-    if (!prev || prev.email !== emailStr || (phonePending && !prev.phone)) {
-      await setDoc(privRef, {
-        email: emailStr,
-        phone: phonePending || (prev ? str(prev.phone || '', 40) : ''),
-        updatedAt: serverTimestamp(),
-      });
+  const privSyncKey = `frame_priv_synced_${uid}`;
+  let alreadySynced = false;
+  try { alreadySynced = sessionStorage.getItem(privSyncKey) === '1'; } catch {}
+  if (pending || !alreadySynced) {
+    try {
+      const emailStr = str(user.email || '', 160);
+      const phonePending = str(pending?.phone || '', 40);
+      const privSnap = await getDoc(privRef);
+      const prev = privSnap.exists() ? privSnap.data() : null;
+      if (!prev || prev.email !== emailStr || (phonePending && !prev.phone)) {
+        await setDoc(privRef, {
+          email: emailStr,
+          phone: phonePending || (prev ? str(prev.phone || '', 40) : ''),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (pending) savePendingProfile(null);
+      try { sessionStorage.setItem(privSyncKey, '1'); } catch {}
+    } catch {
+      // Non-fatal if private info update is skipped
     }
-    if (pending) savePendingProfile(null);
-  } catch {
-    // Non-fatal if private info update is skipped
   }
   return { profile: existing, isAdmin: adminFlag || existing.role === 'admin' };
 }
@@ -347,62 +356,57 @@ async function loadSecondaryPublicData() {
 
 async function loadRoleData() {
   if (!db || !currentUser || !currentUser.emailVerified) {
-    return { enrollments: [], results: [], users: [], support: [], join: [] };
+    return { enrollments: [], results: [], users: [], support: [], join: [], requests: [] };
   }
   const uid = currentUser.uid;
-  const out = { enrollments: [], results: [], users: [], support: [], join: [] };
-  try {
-    const requests = collection(db,'requests');
-    const pending = await getDocs(hasPermission('manageEnrollments') ? requests : query(requests,where('studentId','==',uid)));
-    out.requests = pending.docs.map(d=>({id:d.id,...d.data()}));
-  } catch { out.requestsUnavailable=true; out.requests=[]; }
-  try {
-    const enQ = isAdminUser
+  const out = { enrollments: [], results: [], users: [], support: [], join: [], requests: [] };
+
+  const requestsTask = getDocs(
+    hasPermission('manageEnrollments')
+      ? collection(db, 'requests')
+      : query(collection(db, 'requests'), where('studentId', '==', uid))
+  ).then(
+    (pending) => { out.requests = pending.docs.map((d) => ({ id: d.id, ...d.data() })); },
+    () => { out.requestsUnavailable = true; out.requests = []; }
+  );
+
+  const enrollmentsTask = getDocs(
+    hasPermission('manageEnrollments')
       ? collection(db, 'enrollments')
-      : query(collection(db, 'enrollments'), where('studentId', '==', uid));
-    const enSnap = await getDocs(enQ);
-    out.enrollments = enSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'enrollments');
-  }
+      : query(collection(db, 'enrollments'), where('studentId', '==', uid))
+  ).then(
+    (enSnap) => { out.enrollments = enSnap.docs.map((d) => ({ id: d.id, ...d.data() })); },
+    (error) => { handleFirestoreError(error, OperationType.LIST, 'enrollments'); }
+  );
 
-  try {
-    const rsQ = isAdminUser
+  const resultsTask = getDocs(
+    isAdminUser
       ? query(collection(db, 'results'), limit(100))
-      : query(collection(db, 'results'), where('studentId', '==', uid), limit(100));
-    const rsSnap = await getDocs(rsQ);
-    out.results = rsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'results');
-  }
+      : query(collection(db, 'results'), where('studentId', '==', uid), limit(100))
+  ).then(
+    (rsSnap) => { out.results = rsSnap.docs.map((d) => ({ id: d.id, ...d.data() })); },
+    (error) => { handleFirestoreError(error, OperationType.LIST, 'results'); }
+  );
 
-  if (isAdminUser) {
-    for (const [colName, maxDocs] of [['users', 100], ['support', 100], ['join', 100]]) {
-      try {
-        const snap = await getDocs(query(collection(db, colName), limit(maxDocs)));
-        out[colName] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      } catch (error) {
-        handleFirestoreError(error, OperationType.LIST, colName);
-      }
-    }
-  } else {
-    try {
-      const supSnap = await getDocs(
-        query(collection(db, 'support'), where('ownerUid', '==', uid), limit(25))
-      );
-      out.support = supSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    } catch {
-      // Optional view for students
-    }
-    try {
-      const joinSnap = await getDocs(
-        query(collection(db, 'join'), where('ownerUid', '==', uid), limit(25))
-      );
-      out.join = joinSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    } catch {
-      // Optional view for students
-    }
-  }
+  const extraTasks = isAdminUser
+    ? [['users', 100], ['support', 100], ['join', 100]].map(([colName, maxDocs]) =>
+        getDocs(query(collection(db, colName), limit(maxDocs))).then(
+          (snap) => { out[colName] = snap.docs.map((d) => ({ id: d.id, ...d.data() })); },
+          (error) => { handleFirestoreError(error, OperationType.LIST, colName); }
+        )
+      )
+    : [
+        getDocs(query(collection(db, 'support'), where('ownerUid', '==', uid), limit(25))).then(
+          (supSnap) => { out.support = supSnap.docs.map((d) => ({ id: d.id, ...d.data() })); },
+          () => {}
+        ),
+        getDocs(query(collection(db, 'join'), where('ownerUid', '==', uid), limit(25))).then(
+          (joinSnap) => { out.join = joinSnap.docs.map((d) => ({ id: d.id, ...d.data() })); },
+          () => {}
+        ),
+      ];
+
+  await Promise.all([requestsTask, enrollmentsTask, resultsTask, ...extraTasks]);
   return out;
 }
 
@@ -425,18 +429,10 @@ async function registerWithEmail({ email, password, name, phone, grade }) {
   savePendingProfile({ name: cleanName, phone: cleanPhone, grade: cleanGrade });
   try {
     const cred = await createUserWithEmailAndPassword(auth, cleanEmail, String(password || ''));
-    if (cleanName) {
-      try {
-        await updateProfile(cred.user, { displayName: cleanName });
-      } catch {
-        // Non-fatal
-      }
-    }
-    try {
-      await sendEmailVerification(cred.user);
-    } catch {
-      // Non-fatal if sending verification email is throttled
-    }
+    const tasks = [];
+    if (cleanName) tasks.push(updateProfile(cred.user, { displayName: cleanName }).catch(() => {}));
+    tasks.push(sendEmailVerification(cred.user).catch(() => {}));
+    await Promise.allSettled(tasks);
     return cred;
   } catch (err) {
     savePendingProfile(null);
@@ -1164,23 +1160,38 @@ async function updateMemberAccess(uid, { role, status, permissions = [] } = {}) 
   const cleanStatus = ['مفعّل', 'قيد المراجعة', 'مرفوض'].includes(status) ? status : 'مفعّل';
   const cleanPermissions = [...new Set(permissions.filter((p) => MEMBER_PERMISSIONS.includes(p)))];
   if (!memberId) throw new Error('Member id required');
+  const userRef = doc(db, 'users', memberId);
+  const adminRef = doc(db, 'admins', memberId);
   try {
+    const [userSnap, adminSnap] = await Promise.all([
+      getDoc(userRef),
+      cleanRole === 'admin' ? getDoc(adminRef) : Promise.resolve(null),
+    ]);
+    if (!userSnap.exists()) {
+      throw new Error('لم يتم العثور على هذا المستخدم. تأكد من أن صاحب الحساب سجّل الدخول أولاً.');
+    }
     const batch = writeBatch(db);
-    batch.update(doc(db, 'users', memberId), {
+    batch.update(userRef, {
       role: cleanRole,
       status: cleanStatus,
       permissions: cleanPermissions,
       updatedAt: serverTimestamp(),
     });
-    const adminRef = doc(db, 'admins', memberId);
     if (cleanRole === 'admin') {
-      batch.set(adminRef, { uid: memberId, permissions: cleanPermissions, createdAt: serverTimestamp() }, { merge: true });
+      if (adminSnap && adminSnap.exists()) {
+        batch.update(adminRef, { permissions: cleanPermissions });
+      } else {
+        batch.set(adminRef, { uid: memberId, permissions: cleanPermissions, createdAt: serverTimestamp() });
+      }
     } else {
       batch.delete(adminRef);
     }
     await batch.commit();
     return true;
   } catch (error) {
+    if (error instanceof Error && !error.code && error.message.includes('لم يتم العثور')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, `users/${memberId}`);
   }
 }
@@ -1243,10 +1254,11 @@ async function updateDocStatus(collName, id, status) {
 
 async function init() {
   try {
-    const cfg = await fetch('/firebase-applet-config.json').then((r) => {
+    const cfgPromise = window.__FRAME_CFG_PROMISE || fetch('/firebase-applet-config.json').then((r) => {
       if (!r.ok) throw new Error('Missing firebase-applet-config.json');
       return r.json();
     });
+    const cfg = await cfgPromise;
     app = initializeApp(cfg);
     activeStorageBucket = String(cfg.storageBucket || '');
     auth = getAuth(app);

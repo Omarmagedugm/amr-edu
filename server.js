@@ -94,7 +94,7 @@ async function fetchPublicSnapshotFromFirestore() {
   if (!projectId) throw new Error('Missing projectId');
   const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents`;
 
-  const siteTask = fetch(`${base}/site/config`).then(async (r) => {
+  const siteTask = fetch(`${base}/site/config`, { signal: AbortSignal.timeout(8000) }).then(async (r) => {
     if (r.status === 404) return null;
     if (!r.ok) throw new Error(`site/config ${r.status}`);
     const j = await r.json();
@@ -106,6 +106,7 @@ async function fetchPublicSnapshotFromFirestore() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ structuredQuery: { from: [{ collectionId: colName }], limit: 50 } }),
+      signal: AbortSignal.timeout(8000),
     }).then(async (r) => {
       if (!r.ok) throw new Error(`${colName} ${r.status}`);
       const rows = await r.json();
@@ -139,7 +140,12 @@ app.get('/api/public', async (req, res) => {
     const now = Date.now();
     let entry = pubCache;
     if (!entry || now - entry.ts > PUB_STALE_MS) {
-      entry = await refreshPublicCache();
+      try {
+        entry = await refreshPublicCache();
+      } catch (err) {
+        if (!entry) throw err;
+        console.warn('Serving stale public cache after refresh error:', err && err.message ? err.message : err);
+      }
     } else if (now - entry.ts > PUB_FRESH_MS) {
       refreshPublicCache().catch(() => {});
     }

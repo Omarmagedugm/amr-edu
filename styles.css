@@ -196,8 +196,8 @@ section,.hero{animation:rise .55s ease both}
   .grid{grid-template-columns:1fr}
   .steps>.step{flex-basis:calc(50% - 8px)}
   .join-cta{padding:26px 18px;text-align:center;justify-content:center}
-  .side{display:flex;overflow-x:auto;gap:6px;padding:12px}
-  .side button{width:auto;white-space:nowrap}
+  .side{display:flex;flex-direction:column;gap:4px;padding:12px;overflow:visible}
+  .side button{display:block;width:100%;text-align:right;white-space:normal}
   .support-btn{bottom:12px;left:12px;padding:12px 16px}
   table{font-size:13px}
 }
@@ -340,8 +340,8 @@ input,select,textarea{min-width:0;max-width:100%}
 .hero{grid-template-columns:1fr 40%;gap:10px}
 .hero .btn{padding:10px 13px}
 .admin{grid-template-columns:1fr}
-.side{position:static;display:flex;overflow:auto}
-.side button{white-space:nowrap;width:auto}
+.side{position:static;display:flex;flex-direction:column;gap:4px;overflow:visible}
+.side button{display:block;width:100%;text-align:right;white-space:normal}
 }
 @media(max-width:760px){
 header{position:relative}
@@ -615,3 +615,14 @@ section{margin:58px 0}.sec-head{border-bottom:1.5px solid var(--ink);padding-bot
 .pay-wallet-row select{min-width:150px}
 .pay-wallet-row input{flex:1 1 160px}
 @media(max-width:600px){.pay-req-thumb,.pay-req-noimg{flex:1 1 100%}.pay-head{flex-direction:column}.pay-amount{width:100%;text-align:right}}
+
+/* Keep admin & teacher side menus strictly vertical on all screen sizes */
+.admin{display:grid;grid-template-columns:240px minmax(0,1fr);gap:18px;align-items:start}
+.admin>.side{display:flex;flex-direction:column;flex-wrap:nowrap;gap:6px;padding:14px;border:1.5px solid var(--stroke);border-radius:20px;position:sticky;top:96px;max-height:calc(100vh - 116px);overflow-y:auto;overflow-x:hidden}
+.admin>.side button{display:flex;align-items:center;justify-content:flex-start;width:100%;flex:0 0 auto;text-align:right;white-space:normal;cursor:pointer;line-height:1.4;padding:10px 12px;border-radius:12px;border:1px solid transparent;font-size:14px}
+.admin>.side button.on{background:var(--lime);color:#111;border-color:var(--stroke);box-shadow:2px 2px 0 var(--stroke)}
+.admin>.side button:hover:not(.on){background:#ffffff2e;color:#fff}
+@media(max-width:760px){
+  .admin{grid-template-columns:1fr}
+  .admin>.side{position:static;max-height:none;overflow-y:visible;padding:12px}
+}
