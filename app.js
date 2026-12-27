@@ -179,7 +179,7 @@ function ensureCloudReady(){
     fbImportPromise=new Promise((resolve)=>{
       const done=()=>resolve(isCloudReady());
       window.addEventListener("frame-fb-ready",done,{once:true});
-      import("./firebase-client.js?v=20261227e").catch(()=>{
+      import("./firebase-client.js?v=20261227i").catch(()=>{
         fbImportPromise=null;
         if(!cloudState.loaded){cloudState.failed=true;render()}
         resolve(false);
@@ -256,7 +256,7 @@ function applySiteTheme(){
   setMeta('meta[property="og:title"]',title);
   setMeta('meta[property="og:description"]',b.metaDesc||title);
   const sb=$("#supportBtn");
-  if(sb){sb.textContent=b.supportBtnText||"تواصل مع الدعم";sb.style.display=b.showSupportBtn===false?"none":""}
+  if(sb){const lbl=b.supportBtnText||"تواصل مع الدعم";sb.setAttribute("aria-label",lbl);sb.setAttribute("title",lbl);sb.innerHTML=`<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;sb.style.display=b.showSupportBtn===false?"none":""}
 }
 function renderLogoMark(forFooter){
   const b=SITE().branding,src=safeLogoSrc(b.logo);
@@ -271,8 +271,9 @@ ${b.showDarkToggle!==false?`<button class="icon-btn" title="الوضع اللي�
 ${b.showSearchBtn!==false?`<button class="search-pill" aria-label="بحث" onclick="searchModal()">${esc(b.searchBtnText||"ابحث في الموقع")}</button>`:""}
 ${hLinks.length?`<nav class="hnav">${hLinks.map(l=>navLinkHtml(l.label,l.target,l.url,"hnav-link")).join("")}<button onclick="openCatalog(true)">المفضلة</button></nav>`:`<nav class="hnav"><button onclick="go('home')">الرئيسية</button><button onclick="openCatalog()">الكورسات</button><button onclick="go('join')">انضم كمدرس</button><button onclick="openCatalog(true)">المفضلة</button></nav>`}
 <div class="sp"></div>
+${renderPwaInstallBtn("header")}
 ${u?`<span class="hello">أهلًا، ${esc(u.name)} (${u.role==="admin"?"أدمن":u.role==="teacher"?"مدرس":"طالب"})</span>
-${u.role==="admin"?`<button class="btn green sm" onclick="go('admin')">لوحة تحكم الأدمن</button>`:""}
+${u.role==="admin"?`<button class="btn green sm admin-hdr-btn" aria-label="لوحة تحكم الأدمن" title="لوحة تحكم الأدمن" onclick="go('admin')"><svg class="admin-gear-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="admin-btn-label">لوحة تحكم الأدمن</span></button>`:""}
 ${u.role==="teacher"?`<button class="btn green sm" onclick="go('teacherPanel')">لوحة تحكم المدرس</button>`:""}
 ${u.role==="student"?`<button class="btn green sm" onclick="go('student')">حسابي</button>`:""}
 <button class="btn darkb sm" onclick="logout()">خروج</button>`
@@ -2987,13 +2988,116 @@ if(teacherSec==="sessions")body=crudTable("جلساتي المباشرة",DB.ses
 if(teacherSec==="profile")body=`<div class="panel teacher-editor-panel">${teacherEditor(me)}</div>`;
 return `<div class="wrap"><h1>لوحة تحكم المدرس — ${esc(me.name)}</h1><p class="sub">صلاحياتك مقيدة بكورساتك وطلابك فقط.</p><div class="admin"><aside class="side">${secs.map(s=>`<button class="${teacherSec===s[0]?"on":""}" onclick="teacherSec='${s[0]}';render()">${s[1]}</button>`).join("")}</aside><div>${body}</div></div></div>`}
 function footer(){const b=SITE().branding,m=SITE().menus;
-return `<footer><div class="wrap foot-grid"><div><a class="logo" href="#" onclick="go('home');return false">${renderLogoMark(true)}<span class="logo-text">${esc(b.name)}<small>${esc(b.tagline)}</small></span></a><p>${esc(m.footerDesc||"")}</p><p>${esc(m.footerCopyright||"")}</p></div>
+return `<footer><div class="wrap foot-grid"><div><a class="logo" href="#" onclick="go('home');return false">${renderLogoMark(true)}<span class="logo-text">${esc(b.name)}<small>${esc(b.tagline)}</small></span></a><p>${esc(m.footerDesc||"")}</p><p>${esc(m.footerCopyright||"")}</p>${renderPwaInstallBtn("footer")}</div>
 <div><h4>${esc(m.footerPagesTitle||"الصفحات")}</h4>${(m.footerPages||[]).map(l=>`<p>${navLinkHtml(l.label,l.target,l.url)}</p>`).join("")}</div>
 <div><h4>${esc(m.footerSocialTitle||"تابعنا")}</h4>${(m.footerSocial||[]).filter(s=>preview||safeUrl(s.url)).map(s=>{const u=safeUrl(s.url);return `<p>${u?`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(s.label)}</a>`:`<a href="#" onclick="toast('روابط السوشيال تجريبية');return false">${esc(s.label)}</a>`}</p>`}).join("")}</div></div><nav class="mobile-nav" aria-label="التنقل السريع">
 <button class="mobile-nav-active" onclick="go('home')"><span>⌂</span><small>الرئيسية</small></button><button onclick="openCatalog()"><span>⌘</span><small>الكورسات</small></button><button onclick="openCatalog(true)"><span>♡</span><small>المفضلة</small></button><button onclick="${session?'go(\'student\')':'go(\'login\')'}"><span>◎</span><small>حسابي</small></button></nav></footer>`}
+const pwaState={
+  prompt:null,
+  installed:typeof window!=="undefined"&&Boolean(window.matchMedia?.("(display-mode: standalone)").matches||window.navigator?.standalone===true),
+  ios:typeof navigator!=="undefined"&&(/iphone|ipad|ipod/i.test(navigator.userAgent||"")||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1)),
+  android:typeof navigator!=="undefined"&&/android/i.test(navigator.userAgent||""),
+  online:typeof navigator!=="undefined"?navigator.onLine:true,
+  dismissed:(()=>{try{return sessionStorage.getItem("frame_pwa_dismissed")==="1"}catch{return false}})(),
+};
+function pwaDownloadSvg(){
+  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/></svg>`;
+}
+function renderPwaInstallBtn(where){
+  if(pwaState.installed)return "";
+  const label=pwaState.ios?"تثبيت على آيفون":"تثبيت التطبيق";
+  const cls=where==="footer"?"btn green sm pwa-footer-btn pwa-icon-only":"btn ghost sm pwa-hdr-btn pwa-icon-only";
+  return `<button type="button" class="${cls}" aria-label="${label}" title="${label}" onclick="triggerPwaInstall()">${pwaDownloadSvg()}</button>`;
+}
+function renderPwaBanner(){
+  if(pwaState.installed||pwaState.dismissed)return "";
+  const sub=pwaState.ios?"أضف فريم إلى الشاشة الرئيسية للوصول السريع":"ثبّت تطبيق فريم على جهازك كتطبيق حقيقي";
+  return `<div class="pwa-install-banner" role="region" aria-label="تثبيت التطبيق">
+    <img src="/pwa-192x192.png" alt="فريم" width="38" height="38">
+    <div class="pwa-ib-text"><b>تطبيق فريم</b><small>${sub}</small></div>
+    <button type="button" class="btn green sm" onclick="triggerPwaInstall()">تثبيت</button>
+    <button type="button" class="pwa-ib-close" aria-label="إغلاق" onclick="dismissPwaBanner()">×</button>
+  </div>`;
+}
+function renderOfflineBar(){
+  if(pwaState.online)return "";
+  return `<div class="pwa-offline-bar" role="status"><span class="pwa-dot"></span>أنت غير متصل بالإنترنت — يتم عرض البيانات المحفوظة مؤقتًا</div>`;
+}
+function dismissPwaBanner(){
+  pwaState.dismissed=true;
+  try{sessionStorage.setItem("frame_pwa_dismissed","1")}catch{}
+  render();
+}
+function showPwaInstallGuide(){
+  const shareSvg=`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><path d="M12 16V3"/><path d="m7 8 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>`;
+  const iosBlock=`<div class="pwa-guide-card">
+    <h4>لآيفون وآيباد (Safari)</h4>
+    <ol class="pwa-guide-steps">
+      <li>افتح الموقع من متصفح <b>Safari</b>.</li>
+      <li>اضغط على أيقونة <b>المشاركة (Share)</b> ${shareSvg} أسفل الشاشة.</li>
+      <li>اختر <b>«إضافة إلى الشاشة الرئيسية» (Add to Home Screen)</b> ثم اضغط <b>إضافة</b>.</li>
+    </ol>
+  </div>`;
+  const androidBlock=`<div class="pwa-guide-card">
+    <h4>لأندرويد (Chrome / Samsung)</h4>
+    <ol class="pwa-guide-steps">
+      <li>اضغط على قائمة المتصفح <b>(⋮)</b> أعلى الشاشة.</li>
+      <li>اختر <b>«تثبيت التطبيق»</b> أو <b>«الإضافة إلى الشاشة الرئيسية»</b>.</li>
+      <li>اضغط <b>تثبيت</b> ليظهر تطبيق <b>فريم</b> على شاشة جهازك.</li>
+    </ol>
+  </div>`;
+  modal(`<div class="pwa-guide-box">
+    <div class="pwa-guide-head">
+      <img src="/pwa-192x192.png" alt="فريم" width="52" height="52">
+      <div><h3 style="margin:0">تثبيت تطبيق فريم</h3><small class="muted">يشتغل بسرعة ومن غير شريط المتصفح</small></div>
+    </div>
+    ${pwaState.ios?iosBlock+androidBlock:androidBlock+iosBlock}
+    <button type="button" class="btn green" style="width:100%;justify-content:center;margin-top:12px" onclick="closeModal()">تمام</button>
+  </div>`);
+}
+async function triggerPwaInstall(){
+  if(pwaState.installed){toast("التطبيق مثبّت بالفعل");return}
+  if(pwaState.prompt){
+    try{
+      const p=pwaState.prompt;
+      pwaState.prompt=null;
+      await p.prompt();
+      const choice=await p.userChoice;
+      if(choice&&choice.outcome==="accepted"){
+        pwaState.installed=true;
+        pwaState.dismissed=true;
+        toast("تم تثبيت تطبيق فريم بنجاح!");
+      }
+      render();
+      return;
+    }catch{}
+  }
+  showPwaInstallGuide();
+}
+if(typeof window!=="undefined"){
+  window.addEventListener("beforeinstallprompt",e=>{
+    e.preventDefault();
+    pwaState.prompt=e;
+    render();
+  });
+  window.addEventListener("appinstalled",()=>{
+    pwaState.installed=true;
+    pwaState.prompt=null;
+    pwaState.dismissed=true;
+    toast("تم تثبيت تطبيق فريم بنجاح!");
+    render();
+  });
+  window.addEventListener("online",()=>{pwaState.online=true;render()});
+  window.addEventListener("offline",()=>{pwaState.online=false;render()});
+  if("serviceWorker" in navigator){
+    window.addEventListener("load",()=>{
+      navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(()=>{});
+    });
+  }
+}
 function render(){document.body.classList.toggle("dark",dark);applySiteTheme();
 const pages={home:()=>home(),courses:()=>coursesPage(),teacher:()=>teacherPage(view.id),subject:()=>subjectPage(view.id),course:()=>coursePage(view.id),login:loginPage,register:registerPage,join:joinPage,student:studentPage,admin:adminPage,teacherPanel:teacherPanel};
-$("#app").innerHTML=header()+(pages[view.name]||home)()+footer()}
+$("#app").innerHTML=renderOfflineBar()+header()+(pages[view.name]||home)()+footer()+renderPwaBanner()}
 $("#supportBtn").onclick=supportModal;
 let fastPublicDone=false;
 async function loadFastPublic(){

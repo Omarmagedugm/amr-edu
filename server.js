@@ -19,6 +19,8 @@ const ALLOWED_ASSETS = new Map([
   ['/app.js', { file: 'app.js', type: 'application/javascript; charset=utf-8', cache: 'public, max-age=300, stale-while-revalidate=86400' }],
   ['/firebase-client.js', { file: 'firebase-client.js', type: 'application/javascript; charset=utf-8', cache: 'public, max-age=300, stale-while-revalidate=86400' }],
   ['/firebase-applet-config.json', { file: 'firebase-applet-config.json', type: 'application/json; charset=utf-8', cache: 'no-cache' }],
+  ['/manifest.webmanifest', { file: 'manifest.webmanifest', type: 'application/manifest+json; charset=utf-8', cache: 'no-cache' }],
+  ['/sw.js', { file: 'sw.js', type: 'application/javascript; charset=utf-8', cache: 'no-cache', sw: true }],
 ]);
 
 const assetCache = new Map();
@@ -31,6 +33,7 @@ function sendOptimizedAsset(req, res, meta) {
   res.setHeader('Cache-Control', meta.cache);
   res.setHeader('ETag', etag);
   res.setHeader('Vary', 'Accept-Encoding');
+  if (meta.sw) res.setHeader('Service-Worker-Allowed', '/');
 
   if (req.headers['if-none-match'] === etag) {
     return res.status(304).end();
