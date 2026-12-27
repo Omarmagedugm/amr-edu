@@ -510,7 +510,7 @@ function isYoutubeThumbUrl(src){
   return typeof src==="string" && /^https:\/\/(i\.ytimg\.com|img\.youtube\.com)\/vi\/[\w-]{11}\/(maxresdefault|sddefault|hqdefault|mqdefault)\.jpg$/.test(src);
 }
 function mediaImage(src){
-  return typeof src==="string" && (src.startsWith(storageBaseUrl()+"images%2F") || isYoutubeThumbUrl(src) || src.startsWith("data:image/jpeg;base64,"));
+  return typeof src==="string" && ((src.startsWith(storageBaseUrl()+"images%2F") || src.startsWith("https://res.cloudinary.com/p62r4twp/image/upload/")) || isYoutubeThumbUrl(src) || src.startsWith("data:image/jpeg;base64,"));
 }
 function coverArt(c){
   return mediaImage(c.coverImage)?`<img class="course-art" alt="" src="${esc(c.coverImage)}" loading="lazy" decoding="async">`:subjectIcon(c.subject);
@@ -671,7 +671,7 @@ function mediaPlayer(source){
   if(source?.kind==="youtube" && /^[\w-]{11}$/.test(source.value)){
     return `<iframe title="فيديو الشرح" class="video-frame" src="https://www.youtube-nocookie.com/embed/${source.value}" allow="fullscreen; picture-in-picture" allowfullscreen></iframe>`;
   }
-  if(source?.kind==="storage" && source.value.startsWith(storageBaseUrl()+"videos%2F")){
+  if(source?.kind==="storage" && (source.value.startsWith(storageBaseUrl()+"videos%2F") || source.value.startsWith("https://res.cloudinary.com/p62r4twp/video/upload/"))){
     return `<video class="video-frame" controls playsinline preload="metadata" src="${esc(source.value)}"></video>`;
   }
   if(source?.kind==="pdf"){
@@ -862,7 +862,7 @@ async function publishMedia(form){
     toast("تم النشر بنجاح");
   }catch(err){
     console.error("Media publish failed:",err);
-    state.textContent=mode==="pdf"||mode==="storage"||img?"تعذّر الحفظ. تأكد من نشر firestore.rules وstorage.rules وتفعيل Firebase Storage.":"تعذّر النشر. تحقق من الاتصال وصلاحيات Firebase.";
+    state.textContent=mode==="pdf"||mode==="storage"||img?"تعذّر الحفظ. تأكد من نشر firestore.rules وإعدادات Cloudinary.":"تعذّر النشر. تحقق من الاتصال وصلاحيات Firebase.";
   }
   finally{group.disabled=false}
 }
@@ -915,7 +915,7 @@ function safeReceiptSrc(v){
   if(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(s))return s;
   try{
     const u=new URL(s);
-    if(u.protocol==="https:"&&u.hostname==="firebasestorage.googleapis.com")return s;
+    if(u.protocol==="https:"&&(u.hostname==="firebasestorage.googleapis.com"||(u.hostname==="res.cloudinary.com"&&u.pathname.startsWith("/p62r4twp/image/upload/"))))return s;
   }catch{}
   return"";
 }

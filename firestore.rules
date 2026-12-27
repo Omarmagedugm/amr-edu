@@ -92,13 +92,14 @@ service cloud.firestore {
       return value is string && value.size() <= maxLength
         && (value == ''
           || (value.size() <= 2048 && value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/images%2F.*'))
+          || (value.size() <= 2048 && value.matches('https://res[.]cloudinary[.]com/p62r4twp/image/upload/.*'))
           || value.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+'));
     }
 
     function validCourseCover(value) {
       return value is string && value.size() <= 150000
         && (value == ''
-          || (value.size() <= 2048 && value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/images%2F.*'))
+          || (value.size() <= 2048 && (value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/images%2F.*') || value.matches('https://res[.]cloudinary[.]com/p62r4twp/image/upload/.*')))
           || (value.size() <= 200 && value.matches('https://(i[.]ytimg[.]com|img[.]youtube[.]com)/vi/[a-zA-Z0-9_\\-]{11}/(maxresdefault|sddefault|hqdefault|mqdefault)[.]jpg'))
           || value.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+'));
     }
@@ -106,7 +107,7 @@ service cloud.firestore {
     function validReceiptUrl(value) {
       return value is string && value.size() <= 180000
         && (value == ''
-          || (value.size() <= 2048 && value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/receipts%2F.*'))
+          || (value.size() <= 2048 && (value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/receipts%2F.*') || value.matches('https://res[.]cloudinary[.]com/p62r4twp/image/upload/.*')))
           || value.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+'));
     }
 
@@ -375,9 +376,9 @@ service cloud.firestore {
         && incoming().keys().hasOnly(['kind', 'value'])
         && ((incoming().kind == 'youtube' && incoming().value.matches('[a-zA-Z0-9_-]{11}'))
           || (incoming().kind == 'storage' && isBoundedStr(incoming().value, 2048)
-            && incoming().value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/videos%2F.*'))
+            && (incoming().value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/videos%2F.*') || incoming().value.matches('https://res[.]cloudinary[.]com/p62r4twp/video/upload/.*')))
           || (incoming().kind == 'pdf' && isBoundedStr(incoming().value, 2048)
-            && (incoming().value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/pdfs%2F.*')
+            && (incoming().value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/pdfs%2F.*') || incoming().value.matches('https://res[.]cloudinary[.]com/p62r4twp/raw/upload/.*')
               || incoming().value.matches('https://.*'))));
       allow delete: if hasPermission('manageLessons');
     }
@@ -541,6 +542,7 @@ service cloud.firestore {
     // ===== Enrollments =====
     match /enrollments/{enrollmentId} {
       allow get: if isValidId(enrollmentId) && isVerified() && (hasPermission('manageEnrollments') || existing().studentId == request.auth.uid);
+      allow list: if isAdmin();
       allow list: if isVerified() && (hasPermission('manageEnrollments') || existing().studentId == request.auth.uid);
       allow create: if isValidId(enrollmentId) && isVerified() && isValidEnrollment(incoming())
         && enrollmentId == incoming().studentId + '_' + incoming().courseId
@@ -555,6 +557,7 @@ service cloud.firestore {
     // ===== Exam & Homework Results =====
     match /results/{resultId} {
       allow get: if isValidId(resultId) && isVerified() && (isAdmin() || existing().studentId == request.auth.uid);
+      allow list: if isAdmin();
       allow list: if isVerified() && (isAdmin() || existing().studentId == request.auth.uid);
       allow create: if isValidId(resultId) && isVerified() && isValidResult(incoming())
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
@@ -579,6 +582,7 @@ service cloud.firestore {
     // ===== Support Tickets =====
     match /support/{ticketId} {
       allow get: if isValidId(ticketId) && isVerified() && (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isAdmin();
       allow list: if isVerified() && (isAdmin() || existing().ownerUid == request.auth.uid);
       allow create: if isValidId(ticketId) && isVerified() && isValidSupportTicket(incoming())
         && incoming().ownerUid == request.auth.uid
@@ -595,6 +599,7 @@ service cloud.firestore {
     // ===== Team Join Requests =====
     match /join/{requestId} {
       allow get: if isValidId(requestId) && isVerified() && (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isAdmin();
       allow list: if isVerified() && (isAdmin() || existing().ownerUid == request.auth.uid);
       allow create: if isValidId(requestId) && isVerified() && isValidJoinRequest(incoming())
         && incoming().ownerUid == request.auth.uid
