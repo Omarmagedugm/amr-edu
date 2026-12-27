@@ -766,6 +766,32 @@ async function submitJoin(payload) {
   }
 }
 
+
+// Cloudinary unsigned upload (no API secret in the browser).
+const CLOUDINARY_CLOUD_NAME = 'p62r4twp';
+const CLOUDINARY_UPLOAD_PRESET = 'frame_uploads';
+function cloudinaryUpload(file, resourceType, progress) {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${resourceType}/upload`);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) progress?.(Math.round((100 * e.loaded) / e.total));
+    };
+    xhr.onload = () => {
+      try {
+        const data = JSON.parse(xhr.responseText || '{}');
+        if (xhr.status >= 200 && xhr.status < 300 && data.secure_url) resolve(data.secure_url);
+        else reject(new Error(data?.error?.message || 'Cloudinary upload failed'));
+      } catch { reject(new Error('Cloudinary upload failed')); }
+    };
+    xhr.onerror = () => reject(new Error('Cloudinary upload failed'));
+    xhr.send(form);
+  });
+}
+
 async function ensureStorage() {
   if (!storageMod) {
     storageMod = await import('https://www.gstatic.com/firebasejs/11.4.0/firebase-storage.js');
@@ -779,12 +805,8 @@ async function ensureStorage() {
 // The public course document contains only lesson names and IDs.
 async function uploadMedia(file, kind, progress) {
   if (!hasPermission(kind === 'videos' ? 'manageLessons' : 'manageCourses')) throw new Error('Permission required');
-  const { ref, uploadBytesResumable, getDownloadURL } = await ensureStorage();
-  const target = ref(storage, kind + '/' + crypto.randomUUID());
-  const task = uploadBytesResumable(target, file, { contentType: file.type });
-  await new Promise((resolve, reject) => task.on('state_changed',
-    s => progress?.(Math.round(100 * s.bytesTransferred / s.totalBytes)), reject, resolve));
-  return getDownloadURL(target);
+  const resourceType = kind === 'videos' ? 'video' : kind === 'pdfs' ? 'raw' : 'image';
+  return cloudinaryUpload(file, resourceType, progress);
 }
 
 async function saveLesson(courseId, title, source, lessonId) {
@@ -888,19 +910,7 @@ async function uploadReceipt(file, progress) {
   if (file.size > 5 * 1024 * 1024) {
     throw new Error('حجم صورة الإيصال يجب ألا يتجاوز 5 ميجابايت');
   }
-  const { ref, uploadBytesResumable, getDownloadURL } = await ensureStorage();
-  const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-  const target = ref(storage, `receipts/${currentUser.uid}/${crypto.randomUUID()}.${ext}`);
-  const task = uploadBytesResumable(target, file, { contentType: file.type });
-  await new Promise((resolve, reject) =>
-    task.on(
-      'state_changed',
-      (s) => progress?.(Math.round((100 * s.bytesTransferred) / s.totalBytes)),
-      reject,
-      resolve
-    )
-  );
-  return getDownloadURL(target);
+  return cloudinaryUpload(file, 'image', progress);
 }
 
 async function requestEnrollment(courseId, contactOrPayload, legacyRef) {
