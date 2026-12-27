@@ -179,7 +179,7 @@ function ensureCloudReady(){
     fbImportPromise=new Promise((resolve)=>{
       const done=()=>resolve(isCloudReady());
       window.addEventListener("frame-fb-ready",done,{once:true});
-      import("./firebase-client.js?v=20261227a").catch(()=>{
+      import("./firebase-client.js?v=20261227b").catch(()=>{
         fbImportPromise=null;
         if(!cloudState.loaded){cloudState.failed=true;render()}
         resolve(false);
@@ -1640,15 +1640,41 @@ async function saveTeacherEditor(form){
     group.disabled=true;
     try{
       const status=form.querySelector("[role=status]");
+      let usedFallback=false;
       for(const key of ["profileImage","coverImage"]){
         if(patch[key]){
-          const blob=await (await fetch(patch[key])).blob();
-          patch[key]=await window.FRAME_FB.uploadMedia(blob,"images",n=>status.textContent="جاري رفع الصورة "+n+"%");
+          const raw=patch[key];
+          try{
+            const blob=await (await fetch(raw)).blob();
+            patch[key]=await window.FRAME_FB.uploadMedia(blob,"images",n=>{if(status)status.textContent="جاري رفع الصورة "+n+"%"});
+          }catch(uploadErr){
+            console.warn("Storage upload failed for teacher image, falling back to compressed JPEG:",uploadErr);
+            const limit=key==="coverImage"?150000:50000;
+            if(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(raw)&&raw.length<=limit){
+              patch[key]=raw;
+              usedFallback=true;
+            }else throw uploadErr;
+          }
         }
       }
       await window.FRAME_FB.updateTeacherImages(id,patch);
+      if(usedFallback)form._usedFallback=true;
     }
-    catch{toast("تعذّر حفظ الصور على المنصة. راجع صلاحيات وقواعد Firebase");return}
+    catch(err){
+      console.error("saveTeacherEditor failed:",err);
+      const code=String(err?.code||"");
+      const msg=String(err?.message||"");
+      if(code==="permission-denied"||msg.includes("Missing or insufficient permissions")){
+        toast("تم رفض حفظ الصورة من قواعد Firestore — انشر أحدث firestore.rules وتأكد من صلاحية حسابك");
+      }else if(code==="storage/unauthorized"||msg.includes("storage/unauthorized")){
+        toast("لا تملك صلاحية الرفع في Firebase Storage — راجع storage.rules");
+      }else if(code==="storage/bucket-not-found"||code==="storage/object-not-found"){
+        toast("Firebase Storage غير مفعّل على المشروع بعد");
+      }else{
+        toast("تعذّر حفظ الصور على المنصة. راجع صلاحيات وقواعد Firebase");
+      }
+      return;
+    }
     finally{group.disabled=false}
     Object.assign(t,patch);
   }else{
@@ -2321,10 +2347,16 @@ function uploadLogo(input){
       if(isCloudAdmin()){
         const branding=SITE().branding,previous=branding.logo;
         try{
-          branding.logo=await window.FRAME_FB.uploadMedia(await (await fetch(safeOut)).blob(),"images");
+          try{
+            branding.logo=await window.FRAME_FB.uploadMedia(await (await fetch(safeOut)).blob(),"images");
+          }catch(uploadErr){
+            console.warn("Storage upload failed for logo, falling back to inline data URL:",uploadErr);
+            if(safeOut.length<=150000)branding.logo=safeOut;
+            else throw uploadErr;
+          }
           await window.FRAME_FB.saveSiteConfig(SITE());
           render();toast("تم تحديث اللوجو");
-        }catch{branding.logo=previous;toast("تعذّر حفظ اللوجو في Firebase")}
+        }catch(err){console.error("uploadLogo failed:",err);branding.logo=previous;toast("تعذّر حفظ اللوجو في Firebase")}
         return;
       }
       SITE().branding.logo=safeOut;

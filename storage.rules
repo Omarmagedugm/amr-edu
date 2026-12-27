@@ -1,13 +1,20 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    function isVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
     function uploader() {
-      return request.auth != null && request.auth.token.email_verified == true
+      return isVerified()
         && (request.auth.token.email.lower() == 'megastudiodm@gmail.com'
           || ('mediaAdmin' in request.auth.token && request.auth.token.mediaAdmin == true));
     }
+    function isAdmin() {
+      return uploader() || (isVerified()
+        && firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid)));
+    }
     function hasPermission(permission) {
-      return uploader() || (request.auth != null
+      return isAdmin() || (isVerified()
         && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('permissions', []).hasAny([permission]));
     }
     match /images/{file} {
@@ -22,8 +29,8 @@ service firebase.storage {
         && request.resource.contentType.matches('video/(mp4|webm)');
     }
     match /pdfs/{file} {
-      allow get, delete: if uploader();
-      allow create: if uploader() && request.resource.size <= 50 * 1024 * 1024
+      allow get, delete: if hasPermission('manageLessons');
+      allow create: if hasPermission('manageLessons') && request.resource.size <= 50 * 1024 * 1024
         && request.resource.contentType == 'application/pdf';
     }
     match /receipts/{uid}/{file} {

@@ -90,7 +90,9 @@ service cloud.firestore {
 
     function validTeacherImage(value, maxLength) {
       return value is string && value.size() <= maxLength
-        && (value == '' || value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/images%2F.*'));
+        && (value == ''
+          || (value.size() <= 2048 && value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/frame-edu-42b9d[.]firebasestorage[.]app/o/images%2F.*'))
+          || value.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+'));
     }
 
     function validCourseCover(value) {
