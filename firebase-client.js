@@ -714,13 +714,17 @@ async function postForumQuestion(courseId, text) {
   }
 }
 
-async function replyForumPost(postId, reply) {
+async function replyForumPost(postId, reply, text) {
   if (!db || !isAdminUser) throw new Error('Admin required');
+  const payload = {
+    reply: str(reply, 2000),
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof text === 'string' && text.trim()) {
+    payload.text = str(text.trim(), 2000);
+  }
   try {
-    await updateDoc(doc(db, 'forum', String(postId)), {
-      reply: str(reply, 2000),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'forum', String(postId)), payload);
     return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `forum/${postId}`);
@@ -1055,6 +1059,22 @@ async function createTeacher(data) {
   }
 }
 
+async function updateTeacher(id, data) {
+  if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
+  const payload = { updatedAt: serverTimestamp() };
+  if (data.name !== undefined) payload.name = str(data.name, 120).trim();
+  if (data.subject !== undefined) payload.subject = str(data.subject, 100).trim();
+  if (Array.isArray(data.grades)) payload.grades = data.grades.slice(0, 10).map((g) => str(g, 60));
+  if (Array.isArray(data.tracks)) payload.tracks = data.tracks.slice(0, 10).map((t) => str(t, 60));
+  if (data.bio !== undefined) payload.bio = str(data.bio, 1000);
+  try {
+    await updateDoc(doc(db, 'teachers', String(id)), payload);
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `teachers/${id}`);
+  }
+}
+
 async function createSubject(data) {
   if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
   const id = `s_${Date.now()}`;
@@ -1068,6 +1088,21 @@ async function createSubject(data) {
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `subjects/${id}`);
+  }
+}
+
+async function updateSubject(id, data) {
+  if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
+  const payload = {
+    name: str(data.name, 100).trim(),
+    grade: str(data.grade, 80).trim(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await updateDoc(doc(db, 'subjects', String(id)), payload);
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `subjects/${id}`);
   }
 }
 
@@ -1099,6 +1134,69 @@ async function createCourse(data) {
   }
 }
 
+async function updateCourse(courseId, data) {
+  if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
+  const payload = {
+    updatedAt: serverTimestamp(),
+  };
+  if (data.teacherId !== undefined) payload.teacherId = safeId(data.teacherId, 't');
+  if (data.subject !== undefined) payload.subject = str(data.subject, 100);
+  if (data.grade !== undefined) payload.grade = str(data.grade, 80);
+  if (data.price !== undefined) payload.price = Math.max(0, Math.min(100000, Number(data.price) || 0));
+  if (data.pkg !== undefined) payload.pkg = str(data.pkg, 100);
+  if (data.mandatory !== undefined) payload.mandatory = Boolean(data.mandatory);
+  if (data.title !== undefined) payload.title = str(data.title, 160);
+  if (data.desc !== undefined) payload.desc = str(data.desc, 2000);
+  if (data.start !== undefined) payload.start = str(data.start, 80);
+  if (data.end !== undefined) payload.end = str(data.end, 80);
+  try {
+    await updateDoc(doc(db, 'courses', String(courseId)), payload);
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `courses/${courseId}`);
+  }
+}
+
+async function renameLesson(courseId, lessonId, title) {
+  if (!db || !hasPermission('manageLessons')) throw new Error('Permission required');
+  const parent = doc(db, 'courses', String(courseId));
+  const id = String(lessonId);
+  const cleanTitle = str(title, 160).trim();
+  if (!cleanTitle) throw new Error('Title required');
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(parent);
+      if (!snap.exists()) throw new Error('Course not found');
+      const lessons = [...(snap.data().lessons || [])];
+      const idx = lessons.findIndex((l) => String(l.id) === id);
+      if (idx < 0) throw new Error('Lesson not found');
+      lessons[idx] = { ...lessons[idx], title: cleanTitle };
+      tx.update(parent, { lessons, updatedAt: serverTimestamp() });
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `courses/${courseId}`);
+  }
+}
+
+async function deleteLesson(courseId, lessonId) {
+  if (!db || !hasPermission('manageLessons')) throw new Error('Permission required');
+  const parent = doc(db, 'courses', String(courseId));
+  const id = String(lessonId);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(parent);
+      if (!snap.exists()) throw new Error('Course not found');
+      const lessons = (snap.data().lessons || []).filter((l) => String(l.id) !== id);
+      tx.update(parent, { lessons, updatedAt: serverTimestamp() });
+      tx.delete(doc(parent, 'media', id));
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `courses/${courseId}/media/${id}`);
+  }
+}
+
 async function updateCourseLessons(courseId, lessons) {
   if (!db || !hasPermission('manageLessons')) throw new Error('Permission required');
   try {
@@ -1125,6 +1223,21 @@ async function createSession(data) {
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `sessions/${id}`);
+  }
+}
+
+async function updateSession(id, data) {
+  if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
+  const payload = {
+    courseId: safeId(data.courseId, 'c'),
+    title: str(data.title, 160).trim(),
+    when: str(data.when, 120).trim(),
+  };
+  try {
+    await updateDoc(doc(db, 'sessions', String(id)), payload);
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `sessions/${id}`);
   }
 }
 
@@ -1329,13 +1442,19 @@ async function init() {
       submitSupport,
       submitJoin,
       createTeacher,
+      updateTeacher,
       uploadMedia, uploadReceipt, saveLesson, readLesson, saveCourseCover,
       loadPaymentSettings, savePaymentSettings, requestEnrollment, reviewEnrollment,
       updateTeacherImages,
       createSubject,
+      updateSubject,
       createCourse,
+      updateCourse,
+      renameLesson,
+      deleteLesson,
       updateCourseLessons,
       createSession,
+      updateSession,
       deleteDocument,
       updateUserStatus,
       updateMemberAccess,
