@@ -179,7 +179,7 @@ function ensureCloudReady(){
     fbImportPromise=new Promise((resolve)=>{
       const done=()=>resolve(isCloudReady());
       window.addEventListener("frame-fb-ready",done,{once:true});
-      import("./firebase-client.js?v=20261227i").catch(()=>{
+      import("./firebase-client.js?v=20261228a").catch(()=>{
         fbImportPromise=null;
         if(!cloudState.loaded){cloudState.failed=true;render()}
         resolve(false);
@@ -1976,12 +1976,21 @@ async function saveOwnStudentProfile(){
   const name=$("#spName").value.trim(),grade=$("#spGrade").value;
   if(!name){toast("اكتب اسمك");return}
   if(isCloudUser()){
+    if(window.FRAME_FB?.user&&!window.FRAME_FB.user.emailVerified){
+      toast("يرجى تفعيل بريدك الإلكتروني أولاً قبل تعديل البيانات");return;
+    }
     try{
       await window.FRAME_FB.updateOwnProfile({name,grade});
       session.name=name;session.grade=grade;
-      await loadSecondaryPublicIfNeeded(true);
-      toast("تم تحديث بياناتك في قاعدة البيانات");render();return;
-    }catch(e){toast("تعذّر تحديث البيانات");return}
+    }catch(e){
+      console.error("updateOwnProfile failed:",e);
+      const raw=String(e?.message||"");
+      let msg="";
+      if(raw&&!raw.startsWith("{"))msg=raw;
+      else if(raw.includes("permission-denied")||raw.includes("Missing or insufficient permissions"))msg="لا توجد صلاحية لحفظ البيانات — تأكد من تفعيل بريدك الإلكتروني وقواعد Firestore";
+      toast(msg||"تعذّر تحديث البيانات");return;
+    }
+    toast("تم تحديث بياناتك في قاعدة البيانات");render();return;
   }
   const s=student(session.id);if(s){s.name=name;s.grade=grade;session.name=name;save();toast("تم التحديث");render()}
 }
@@ -1990,7 +1999,6 @@ const isG=isCloudUser();
 const s=isG?{id:session.id,name:(window.FRAME_FB.profile&&window.FRAME_FB.profile.name)||session.name,grade:(window.FRAME_FB.profile&&window.FRAME_FB.profile.grade)||session.grade||"الثالث الثانوي",points:(window.FRAME_FB.profile&&window.FRAME_FB.profile.points)||session.points||0}:student(session.id);
 if(!s)return loginPage();
 const my=DB.enrollments.filter(e=>e.studentId==s.id).map(e=>course(e.courseId)).filter(Boolean);
-const board=(Array.isArray(DB.leaderboard)&&DB.leaderboard.length?DB.leaderboard:[...DB.students]).slice().sort((a,b)=>(b.points||0)-(a.points||0));
 const unverified=isG&&window.FRAME_FB.user&&!window.FRAME_FB.user.emailVerified;
 const verifyBox=unverified?`<div class="verify-banner"><span>⚠ يرجى تفعيل بريدك الإلكتروني (${esc(session.email||"")}) لتتمكن من الاشتراك وحفظ البيانات.</span><span class="card-actions"><button class="btn sm" onclick="resendVerifyAction()">إعادة إرسال الرابط</button><button class="btn green sm" onclick="checkVerifiedAction()">تحققت — تحديث</button></span></div>`:"";
 return `<div class="wrap"><h1>أهلًا ${esc(s.name)}</h1><p><span class="badge">${esc(s.grade)}</span> <span class="badge grn">${s.points||0} نقطة</span>${isG?` <span class="badge">${unverified?"بانتظار التفعيل":"حساب مفعّل"}</span>`:""}</p>${verifyBox}
@@ -2002,8 +2010,7 @@ ${(DB.requests||[]).filter(r=>String(r.studentId)===String(s.id)).map(r=>{
   const cObj=course(r.courseId);
   return `<div class="lesson pay-student-row"><div><b>طلب اشتراك: ${esc(cObj?.title||"كورس")}</b><div class="badges" style="margin-top:4px">${mMeta?`<span class="badge ${mMeta.cls}">${esc(mMeta.label)}</span>`:""}<span class="badge ${stMeta.cls}">${esc(stMeta.label)}</span>${(r.paymentReference||r.reference)?`<span class="badge mono" dir="ltr">${esc(r.paymentReference||r.reference)}</span>`:""}</div>${r.reviewNote?`<small class="muted" style="display:block;margin-top:4px">${esc(r.reviewNote)}</small>`:""}</div>${st==="rejected"&&cObj?`<button type="button" class="btn sm" onclick="requestAccess(course('${esc(cObj.id)}'))">إعادة إرسال الإثبات</button>`:""}</div>`;
 }).join("")}<h2 class="sec">كورساتي</h2>${isG?`<button class="btn ghost sm" onclick="syncRoleFromCloud()">تحديث الاشتراكات</button>`:""}<div class="grid">${my.map(courseCard).join("")||"<p>لسه مشتركتش في كورسات.</p>"}</div>
-<h2 class="sec">نتائجي</h2><div class="panel tbl"><table><tr><th>النوع</th><th>العنوان</th><th>النتيجة</th></tr>${DB.results.filter(r=>r.studentId==s.id).map(r=>`<tr><td>${esc(r.type)}</td><td>${esc(r.title)}</td><td>${r.score==null?"قيد التصحيح":r.score+" / "+r.total}</td></tr>`).join("")}</table></div>
-<h2 class="sec">لوحة الصدارة</h2><div class="panel">${board.map((x,i)=>`<p>${i+1}. ${esc(x.name)} — ${x.points||0} نقطة</p>`).join("")}</div></div>`}
+<h2 class="sec">نتائجي</h2><div class="panel tbl"><table><tr><th>النوع</th><th>العنوان</th><th>النتيجة</th></tr>${DB.results.filter(r=>r.studentId==s.id).map(r=>`<tr><td>${esc(r.type)}</td><td>${esc(r.title)}</td><td>${r.score==null?"قيد التصحيح":r.score+" / "+r.total}</td></tr>`).join("")}</table></div></div>`}
 function modal(html){$("#modal").innerHTML=`<div class="overlay" onclick="if(event.target===this)closeModal()"><div class="modal-box">${html}</div></div>`}
 function closeModal(){const url=$("#modal form")?.objectUrl;if(url)URL.revokeObjectURL(url);if(checkoutState.previewUrl){try{URL.revokeObjectURL(checkoutState.previewUrl)}catch{}checkoutState.previewUrl="";checkoutState.file=null}$("#modal").innerHTML=""}
 function searchModal(){modal(`<h3>ابحث في الكورسات</h3><input id="sq" style="width:100%" placeholder="اسم الكورس أو المادة أو المدرس" oninput="searchRes(this.value)"><div id="sres"></div>`);searchRes("");$("#sq").focus()}
@@ -2507,7 +2514,19 @@ async function saveMemberAccess(form){
   if(id===session?.id&&role!=="admin"){toast("لا يمكن إزالة صلاحيات حسابك من الجلسة الحالية");return}
   const member=(DB.members||DB.students||[]).find(x=>String(x.id)===id);
   if(isCloudAdmin()){
-    try{await window.FRAME_FB.updateMemberAccess(id,{role,status,permissions});await syncRoleFromCloud();closeModal();toast("تم تحديث الدور والصلاحيات");return}catch(e){const m=String(e?.message||"");toast(m&&!m.startsWith("{")?m:"تعذّر تحديث العضو. تأكد أن UID لحساب موجود");return}
+    try{
+      await window.FRAME_FB.updateMemberAccess(id,{role,status,permissions});
+    }catch(e){
+      console.error("updateMemberAccess failed:",e);
+      const raw=String(e?.message||"");
+      let msg="";
+      if(raw&&!raw.startsWith("{"))msg=raw;
+      else if(raw.includes("permission-denied")||raw.includes("Missing or insufficient permissions"))msg="لا توجد صلاحية لتعديل العضو — تأكد من أن حسابك أدمن ومفعّل البريد ومن نشر قواعد Firestore";
+      toast(msg||"تعذّر تحديث العضو. تأكد أن UID لحساب موجود");return;
+    }
+    closeModal();toast("تم تحديث الدور والصلاحيات");
+    syncRoleFromCloud().catch(e=>console.error("syncRoleFromCloud after member update:",e));
+    return;
   }
   if(!preview){toast("سجّل الدخول بحساب الأدمن أولاً");return}
   if(!member){toast("في المعاينة اختر عضوًا موجودًا من القائمة");return}
@@ -2939,7 +2958,7 @@ function renderMenusEditor(){
   </div>`;
 }
 function adminPage(){if(!preview&&!isCloudAdmin())return googleAccount();if(!guard("admin"))return `<div class="wrap"><div class="panel"><h1>لوحة تحكم الأدمن</h1><p>الصفحة دي للأدمن بس.</p><button class="btn" onclick="demoLogin('admin')">دخول أدمن تجريبي</button></div></div>`;
-const secs=[["overview","نظرة عامة"],["homeBuilder","الصفحة الرئيسية والودجات"],["branding","الهوية واللوجو والألوان"],["menus","القوائم والهيدر والفوتر"],["members","الأعضاء والصلاحيات"],["students","الطلاب وطلبات التسجيل"],["teachers","المدرسين"],["subjects","المواد والصفوف"],["courses","الكورسات والباقات"],["lessons","الدروس"],["enrollments","الاشتراكات وطلبات الدفع"],["paymentSettings","إعدادات الدفع"],["results","الواجبات والامتحانات"],["points","النقاط والصدارة"],["forum","المنتدى"],["sessions","الجلسات المباشرة"],["join","طلبات الانضمام"],["support","تذاكر الدعم"],["settings","إعدادات ونسخ احتياطي"]];
+const secs=[["overview","نظرة عامة"],["homeBuilder","الصفحة الرئيسية والودجات"],["branding","الهوية واللوجو والألوان"],["menus","القوائم والهيدر والفوتر"],["members","الأعضاء والصلاحيات"],["students","الطلاب وطلبات التسجيل"],["teachers","المدرسين"],["subjects","المواد والصفوف"],["courses","الكورسات والباقات"],["lessons","الدروس"],["enrollments","الاشتراكات وطلبات الدفع"],["paymentSettings","إعدادات الدفع"],["results","الواجبات والامتحانات"],["forum","المنتدى"],["sessions","الجلسات المباشرة"],["join","طلبات الانضمام"],["support","تذاكر الدعم"],["settings","إعدادات ونسخ احتياطي"]];
 let body="";
 if(adminSec==="overview")body=overviewCards([["طالب",DB.students.length],["مدرس",DB.teachers.length],["كورس",DB.courses.length],["اشتراك",DB.enrollments.length],["طلب دفع معلّق",(DB.requests||[]).filter(r=>(r.paymentStatus||"pending_verification")==="pending_verification").length],["تذكرة دعم",DB.support.filter(s=>s.status==="مفتوحة").length]])
 +`<div class="panel"><h3>إدارة المنصة</h3><p>${preview?"معاينة محلية":"الإدارة بحساب جوجل"}</p><div class="card-actions"><button class="btn" onclick="adminSec='paymentSettings';render()">إعدادات الدفع</button><button class="btn" onclick="adminSec='enrollments';render()">مراجعة طلبات الدفع</button><button class="btn" onclick="adminSec='courses';render()">الكورسات والباقات</button><button class="btn" onclick="adminSec='lessons';render()">الدروس والفيديوهات</button>${isCloudAdmin()?`<button class="btn green" id="seedBtn" onclick="seedCloudNow()">تعبئة محتوى تجريبي</button>`:""}</div></div>`;
@@ -2958,7 +2977,6 @@ if(adminSec==="lessons")body=lessonManager();
 if(adminSec==="enrollments")body=((preview||hasPermission("manageEnrollments"))?pendingPanel():"")+crudTable("الاشتراكات",DB.enrollments,[["الطالب",r=>r.studentName||(student(r.studentId)||{}).name],["الكورس",r=>(course(r.courseId)||{}).title]],null,"enrollments");
 if(adminSec==="paymentSettings")body=renderPaymentSettingsAdmin();
 if(adminSec==="results")body=crudTable("الواجبات والامتحانات والنتائج",DB.results,[["الطالب",r=>r.studentName||(student(r.studentId)||{}).name],["النوع",r=>r.type],["العنوان",r=>r.title],["النتيجة",r=>r.score==null?"قيد التصحيح":r.score+" / "+r.total]],null,"results",r=>`<button class="btn sm" onclick="gradeResult('${esc(r.id)}')">${r.score==null?"تصحيح":"تعديل الدرجة"}</button> `);
-if(adminSec==="points")body=crudTable("النقاط والصدارة",(Array.isArray(DB.leaderboard)&&DB.leaderboard.length?DB.leaderboard:[...DB.students]).slice().sort((a,b)=>(b.points||0)-(a.points||0)),[["الطالب",r=>r.name],["الصف",r=>r.grade],["النقاط",r=>r.points||0]],null,null);
 if(adminSec==="forum")body=crudTable("المنتدى",DB.forum,[["الكورس",r=>(course(r.courseId)||{}).title],["الكاتب",r=>r.author],["النص",r=>r.text],["الرد",r=>r.reply||"—"]],null,"forum");
 if(adminSec==="sessions")body=crudTable("الجلسات المباشرة",DB.sessions,[["العنوان",r=>r.title],["الكورس",r=>(course(r.courseId)||{}).title],["الموعد",r=>r.when]],`addSession(${esc(JSON.stringify(DB.courses.map(c=>String(c.id))))})`,"sessions");
 if(adminSec==="join")body=crudTable("طلبات الانضمام",DB.join,[["الاسم",r=>r.name],["الموبايل",r=>r.phone||"—"],["الوظيفة",r=>r.job],["الحالة",r=>r.status]],null,"join",r=>`${r.status!=="مقبول"?`<button class="btn green sm" onclick="setStatus('join','${esc(r.id)}','مقبول')">قبول</button> `:""}${r.status!=="مرفوض"?`<button class="btn ghost sm" onclick="setStatus('join','${esc(r.id)}','مرفوض')">رفض</button> `:""}`);

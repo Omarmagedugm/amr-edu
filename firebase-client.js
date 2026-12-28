@@ -1277,42 +1277,61 @@ const MEMBER_PERMISSIONS = [
 ];
 
 async function updateMemberAccess(uid, { role, status, permissions = [] } = {}) {
-  if (!db || !isAdminUser) throw new Error('Admin required');
+  if (!db || !isAdminUser) throw new Error('صلاحية الأدمن مطلوبة لتعديل العضو.');
+  if (!currentUser?.emailVerified) throw new Error('يرجى تفعيل بريدك الإلكتروني أولاً.');
   const memberId = str(uid, 128).trim();
   const cleanRole = MEMBER_ROLES.includes(role) ? role : 'student';
   const cleanStatus = ['مفعّل', 'قيد المراجعة', 'مرفوض'].includes(status) ? status : 'مفعّل';
   const cleanPermissions = [...new Set(permissions.filter((p) => MEMBER_PERMISSIONS.includes(p)))];
-  if (!memberId) throw new Error('Member id required');
+  if (!memberId) throw new Error('أدخل معرّف Google UID أولاً.');
   const userRef = doc(db, 'users', memberId);
   const adminRef = doc(db, 'admins', memberId);
   try {
     const [userSnap, adminSnap] = await Promise.all([
       getDoc(userRef),
-      cleanRole === 'admin' ? getDoc(adminRef) : Promise.resolve(null),
+      getDoc(adminRef),
     ]);
     if (!userSnap.exists()) {
       throw new Error('لم يتم العثور على هذا المستخدم. تأكد من أن صاحب الحساب سجّل الدخول أولاً.');
     }
-    const batch = writeBatch(db);
-    batch.update(userRef, {
+    const existingData = userSnap.data() || {};
+    const updatePayload = {
       role: cleanRole,
       status: cleanStatus,
       permissions: cleanPermissions,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (typeof existingData.name !== 'string' || !existingData.name.trim() || existingData.name.length > 120) {
+      updatePayload.name = str((existingData.name || 'مستخدم').trim() || 'مستخدم', 120);
+    }
+    if (typeof existingData.grade !== 'string' || existingData.grade.length > 80) {
+      updatePayload.grade = str(existingData.grade || 'الثالث الثانوي', 80);
+    }
+    if (typeof existingData.points !== 'number' || !Number.isFinite(existingData.points) || existingData.points < 0 || existingData.points > 100000) {
+      updatePayload.points = Math.max(0, Math.min(100000, Number(existingData.points) || 0));
+    }
+    if (typeof existingData.photoURL !== 'string' || existingData.photoURL.length > 500) {
+      updatePayload.photoURL = '';
+    }
+    const batch = writeBatch(db);
+    batch.update(userRef, updatePayload);
     if (cleanRole === 'admin') {
-      if (adminSnap && adminSnap.exists()) {
+      if (adminSnap.exists()) {
         batch.update(adminRef, { permissions: cleanPermissions });
       } else {
         batch.set(adminRef, { uid: memberId, permissions: cleanPermissions, createdAt: serverTimestamp() });
       }
-    } else {
+    } else if (adminSnap.exists()) {
       batch.delete(adminRef);
     }
     await batch.commit();
     return true;
   } catch (error) {
-    if (error instanceof Error && !error.code && error.message.includes('لم يتم العثور')) {
+    if (error instanceof Error && !error.code && (
+      error.message.includes('لم يتم العثور') ||
+      error.message.includes('صلاحية الأدمن') ||
+      error.message.includes('تفعيل بريدك')
+    )) {
       throw error;
     }
     handleFirestoreError(error, OperationType.UPDATE, `users/${memberId}`);
@@ -1320,32 +1339,30 @@ async function updateMemberAccess(uid, { role, status, permissions = [] } = {}) 
 }
 
 async function updateOwnProfile({ name, grade }) {
-  if (!db || !currentUser) throw new Error('Sign in required');
+  if (!db || !currentUser) throw new Error('يرجى تسجيل الدخول أولاً.');
+  if (!currentUser.emailVerified) throw new Error('يرجى تفعيل بريدك الإلكتروني أولاً قبل تعديل البيانات.');
   const uid = currentUser.uid;
-  const cleanName = str(name || currentProfile?.name || 'طالب', 120);
+  const cleanName = str((name || currentProfile?.name || 'طالب').trim() || 'طالب', 120);
   const cleanGrade = str(grade || currentProfile?.grade || 'الثالث الثانوي', 80);
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'users', uid), {
-    name: cleanName,
-    grade: cleanGrade,
-    updatedAt: serverTimestamp(),
-  });
-  batch.set(doc(db, 'leaderboard', uid), {
-    userId: uid,
-    name: cleanName,
-    grade: cleanGrade,
-    points: Number(currentProfile?.points) || 0,
-    updatedAt: serverTimestamp(),
-  });
+  const userRef = doc(db, 'users', uid);
   try {
-    await batch.commit();
+    const payload = {
+      name: cleanName,
+      grade: cleanGrade,
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof currentProfile?.photoURL === 'string' && currentProfile.photoURL.length > 500) {
+      payload.photoURL = '';
+    }
+    await updateDoc(userRef, payload);
     if (currentProfile) {
       currentProfile.name = cleanName;
       currentProfile.grade = cleanGrade;
+      if ('photoURL' in payload) currentProfile.photoURL = '';
     }
     return true;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 }
 
