@@ -179,7 +179,7 @@ function ensureCloudReady(){
     fbImportPromise=new Promise((resolve)=>{
       const done=()=>resolve(isCloudReady());
       window.addEventListener("frame-fb-ready",done,{once:true});
-      import("./firebase-client.js?v=20261228a").catch(()=>{
+      import("./firebase-client.js?v=20261228b").catch(()=>{
         fbImportPromise=null;
         if(!cloudState.loaded){cloudState.failed=true;render()}
         resolve(false);
@@ -1106,9 +1106,9 @@ function safeReceiptSrc(v){
   }catch{}
   return"";
 }
-function normalizePaySettings(raw){
+function normalizePaySettings(raw,keepEmpty=false){
   const s=raw&&typeof raw==="object"?raw:{};
-  const wallets=Array.isArray(s.walletNumbers)?s.walletNumbers.slice(0,10).map(w=>({network:String(w?.network||"فودافون كاش").trim().slice(0,60),number:String(w?.number||"").trim().slice(0,40)})).filter(w=>w.network&&w.number):[];
+  const wallets=Array.isArray(s.walletNumbers)?s.walletNumbers.slice(0,10).map(w=>({network:String(w?.network||"فودافون كاش").trim().slice(0,60),number:String(w?.number||"").trim().slice(0,40)})).filter(w=>keepEmpty?Boolean(w.network):Boolean(w.network&&w.number)):[];
   return{
     instapayEnabled:Boolean(s.instapayEnabled),
     instapayIpa:String(s.instapayIpa||"").trim().slice(0,120),
@@ -1454,7 +1454,7 @@ function renderPaymentSettingsAdmin(){
     ensurePaymentSettings(true).then(()=>{if(view.name==="admin"&&adminSec==="paymentSettings")render()});
     return `<div class="panel"><h2>إعدادات وسائل الدفع اليدوي</h2><p class="muted">جاري تحميل الإعدادات…</p></div>`;
   }
-  const ps=paymentSettingsState?normalizePaySettings(paymentSettingsState):normalizePaySettings(DB.paymentSettings||DEFAULT_PAY_SETTINGS);
+  const ps=paymentSettingsState?normalizePaySettings(paymentSettingsState,true):normalizePaySettings(DB.paymentSettings||DEFAULT_PAY_SETTINGS,true);
   paymentSettingsState=ps;
   return `<div class="panel editor-form pay-settings-panel">
     <h2>إعدادات وسائل الدفع اليدوي</h2>
@@ -1501,11 +1501,11 @@ function renderPaymentSettingsAdmin(){
     </div>
   </div>`;
 }
-function collectPaymentSettingsFromForm(){
+function collectPaymentSettingsFromForm(keepEmpty=false){
   const walletNumbers=[...document.querySelectorAll("#ps_wallets_list .pay-wallet-row")].map(row=>({
     network:String(row.querySelector(".pw-network")?.value||"فودافون كاش").trim(),
     number:String(row.querySelector(".pw-number")?.value||"").trim()
-  })).filter(w=>w.network&&w.number);
+  })).filter(w=>keepEmpty?Boolean(w.network):Boolean(w.network&&w.number));
   return normalizePaySettings({
     instapayEnabled:Boolean($("#ps_instapay_en")?.checked),
     instapayIpa:$("#ps_instapay_ipa")?.value||"",
@@ -1515,18 +1515,20 @@ function collectPaymentSettingsFromForm(){
     fawryEnabled:Boolean($("#ps_fawry_en")?.checked),
     fawryCodeOrPhone:$("#ps_fawry_code")?.value||"",
     fawryInstructions:$("#ps_fawry_inst")?.value||""
-  });
+  },keepEmpty);
 }
 function addWalletSettingRow(){
-  const cur=collectPaymentSettingsFromForm();
+  const cur=collectPaymentSettingsFromForm(true);
   if(cur.walletNumbers.length>=10){toast("الحد الأقصى 10 محافظ");return}
   cur.walletNumbers.push({network:"فودافون كاش",number:""});
   paymentSettingsState=cur;
   if(preview){DB.paymentSettings=cur}
   render();
+  const inputs=document.querySelectorAll("#ps_wallets_list .pw-number");
+  if(inputs.length)inputs[inputs.length-1].focus();
 }
 function removeWalletSettingRow(idx){
-  const cur=collectPaymentSettingsFromForm();
+  const cur=collectPaymentSettingsFromForm(true);
   cur.walletNumbers=cur.walletNumbers.filter((_,i)=>i!==idx);
   paymentSettingsState=cur;
   if(preview){DB.paymentSettings=cur}
