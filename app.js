@@ -179,7 +179,7 @@ function ensureCloudReady(){
     fbImportPromise=new Promise((resolve)=>{
       const done=()=>resolve(isCloudReady());
       window.addEventListener("frame-fb-ready",done,{once:true});
-      import("./firebase-client.js?v=20261229k").catch(()=>{
+      import("./firebase-client.js?v=20261229l").catch(()=>{
         fbImportPromise=null;
         if(!cloudState.loaded){cloudState.failed=true;render()}
         resolve(false);
@@ -1417,6 +1417,57 @@ function getStudentEnrolledCourses(studentId){
     .filter(e=>String(e.studentId)===sid)
     .map(e=>course(e.courseId))
     .filter(c=>{if(!c||seen.has(String(c.id)))return false;seen.add(String(c.id));return true});
+}
+function findPaymentRequestFor(studentId,courseId){
+  const sid=String(studentId||""),cid=String(courseId||"");
+  const matches=(DB.requests||[]).filter(r=>String(r.studentId)===sid&&String(r.courseId)===cid);
+  if(!matches.length)return null;
+  const approved=matches.find(r=>r.paymentStatus==="approved");
+  return approved||matches[matches.length-1];
+}
+function getStudentEnrollmentDetails(studentId){
+  const sid=String(studentId||"");
+  const seen=new Set();
+  return (DB.enrollments||[])
+    .filter(e=>String(e.studentId)===sid)
+    .filter(e=>{const key=String(e.courseId||"");if(!key||seen.has(key))return false;seen.add(key);return true})
+    .map(e=>{
+      const cObj=course(e.courseId);
+      const req=findPaymentRequestFor(sid,e.courseId);
+      const rawAmt=req&&req.amount!=null?Number(req.amount):Number(cObj?.price||0);
+      const amount=Number.isFinite(rawAmt)?rawAmt:0;
+      const dateStr=formatPayDate(e.createdAt||req?.reviewedAt||req?.createdAt)||"";
+      const methodLabel=req?.paymentMethod&&PAY_METHOD_META[req.paymentMethod]?PAY_METHOD_META[req.paymentMethod].label:"";
+      return {enrollment:e,course:cObj,courseId:e.courseId,title:cObj?.title||"كورس محذوف",amount,dateStr,methodLabel,req};
+    });
+}
+function getCourseEnrollmentDetails(courseId){
+  const cid=String(courseId||"");
+  const seen=new Set();
+  const cObj=course(cid);
+  const allUsers=Array.isArray(DB.members)&&DB.members.length?DB.members:(DB.students||[]);
+  return (DB.enrollments||[])
+    .filter(e=>String(e.courseId)===cid)
+    .filter(e=>{const key=String(e.studentId||"");if(!key||seen.has(key))return false;seen.add(key);return true})
+    .map(e=>{
+      const st=allUsers.find(u=>String(u.id)===String(e.studentId));
+      const req=findPaymentRequestFor(e.studentId,cid);
+      const rawAmt=req&&req.amount!=null?Number(req.amount):Number(cObj?.price||0);
+      const amount=Number.isFinite(rawAmt)?rawAmt:0;
+      const dateStr=formatPayDate(e.createdAt||req?.reviewedAt||req?.createdAt)||"";
+      const methodLabel=req?.paymentMethod&&PAY_METHOD_META[req.paymentMethod]?PAY_METHOD_META[req.paymentMethod].label:"";
+      return {
+        enrollmentId:e.id,
+        studentId:e.studentId,
+        name:st?.name||e.studentName||req?.studentName||"طالب",
+        grade:st?.grade||"",
+        contact:st?.email||st?.phone||req?.contact||"",
+        amount,
+        dateStr,
+        methodLabel,
+        req
+      };
+    });
 }
 function openReceiptModal(reqId){
   const r=(DB.requests||[]).find(x=>String(x.id)===String(reqId));
@@ -3085,16 +3136,27 @@ function renderSubscribersTableHtml(){
   };
   let html="";
   if(subTab==="students"){
-    html=`<div class="tbl"><table><thead><tr><th>الطالب</th><th>الصف الدراسي</th><th>التواصل</th><th>الحالة</th><th>النقاط</th><th>الكورسات المشترك فيها</th><th>إجراءات</th></tr></thead><tbody>
+    html=`<div class="tbl"><table><thead><tr><th>الطالب</th><th>الصف الدراسي</th><th>التواصل</th><th>الحالة</th><th>النقاط</th><th>الكورسات والمدفوعات (كم ومتى)</th><th>إجراءات</th></tr></thead><tbody>
       ${rows.map(r=>{
-        const cs=getStudentEnrolledCourses(r.id);
+        const details=getStudentEnrollmentDetails(r.id);
+        const totalPaid=details.reduce((sum,d)=>sum+d.amount,0);
+        const pendingReqs=(DB.requests||[]).filter(req=>String(req.studentId)===String(r.id)&&(req.paymentStatus||"pending_verification")==="pending_verification");
         return `<tr>
           <td><b>${esc(r.name||"—")}</b>${preview?"":`<br><code class="enroll-uid" dir="ltr">${esc(r.id)}</code>`}</td>
           <td>${esc(r.grade||"—")}</td>
           <td>${r.email?`<span dir="ltr">${esc(r.email)}</span>`:""}${r.phone&&r.phone!=="—"?`${r.email?"<br>":""}<span dir="ltr">${esc(r.phone)}</span>`:(!r.email?"—":"")}</td>
           <td>${statusBadge(r.status)}</td>
           <td>${esc(r.points||0)}</td>
-          <td>${cs.length?`<div class="badges">${cs.slice(0,3).map(c=>`<button type="button" class="badge enroll-course-chip" onclick="openCourseLessons('${esc(c.id)}')">${esc(c.title)}</button>`).join("")}${cs.length>3?`<span class="badge">+${cs.length-3}</span>`:""}</div>`:`<span class="muted">لا يوجد</span>`}</td>
+          <td style="min-width:250px">${details.length?`<div class="stu-enroll-list">
+            ${details.map(d=>`<div class="stu-enroll-item">
+              <div class="stu-enroll-top">
+                ${d.course?`<button type="button" class="badge enroll-course-chip" onclick="openCourseLessons('${esc(d.course.id)}')">${esc(d.title)}</button>`:`<span class="badge">${esc(d.title)}</span>`}
+                <span class="badge ${d.amount?"grn":""}">${d.amount?esc(d.amount)+" جنيه":"مجاني"}</span>
+              </div>
+              <small class="muted">${esc(d.dateStr||"تاريخ غير مسجّل")}${d.methodLabel?` · ${esc(d.methodLabel)}`:""}</small>
+            </div>`).join("")}
+            ${totalPaid>0?`<div class="stu-total-paid">إجمالي المدفوع: <b>${esc(totalPaid)} جنيه</b> (${details.length} كورس)</div>`:""}
+          </div>`:`<span class="muted">غير مشترك بعد</span>`}${pendingReqs.length?`<div style="margin-top:4px"><span class="badge">طلب دفع معلّق (${pendingReqs.length})</span></div>`:""}</td>
           <td><button class="btn ghost sm" data-id="${esc(r.id)}" onclick="editMemberAccess(this.dataset.id)">تعديل</button> ${r.status!=="مفعّل"?`<button class="btn green sm" onclick="setStatus('students','${esc(r.id)}','مفعّل')">تفعيل</button> `:""}<button class="btn red sm" onclick="confirmDelItem('students','${esc(r.id)}')">حذف</button></td>
         </tr>`;
       }).join("")||`<tr><td colspan="7" class="muted" style="text-align:center;padding:18px">لا يوجد طلاب مطابقون للفلاتر الحالية.</td></tr>`}
@@ -3953,6 +4015,102 @@ function renderMenusEditor(){
     <br><br><button class="btn green" onclick="saveFooterSettings()">حفظ نصوص الفوتر</button>
   </div>`;
 }
+let adminCourseSearch="";
+function filterAdminCourses(val){
+  adminCourseSearch=val;
+  const wrap=document.getElementById("adminCoursesTableWrap");
+  if(!wrap){render();return}
+  const filteredCourses=adminTeacherFilter?DB.courses.filter(c=>String(c.teacherId)===String(adminTeacherFilter)):DB.courses;
+  wrap.innerHTML=renderAdminCoursesRowsHtml(filteredCourses);
+}
+function renderAdminCoursesRowsHtml(coursesList){
+  const q=String(adminCourseSearch||"").trim().toLowerCase();
+  const rows=coursesList.filter(c=>{
+    if(!q)return true;
+    const tObj=teacher(c.teacherId);
+    const enrolls=getCourseEnrollmentDetails(c.id);
+    const hay=[c.title,c.grade,c.subject,c.pkg,tObj?.name,tObj?.subject,...enrolls.map(e=>e.name)].filter(Boolean).join(" ").toLowerCase();
+    return hay.includes(q);
+  });
+  return `<div class="tbl"><table><thead><tr><th>الكورس</th><th>المدرس / المدرسين</th><th>الطلاب المشتركين</th><th>السعر / الدروس</th><th>إجراءات</th></tr></thead><tbody>
+    ${rows.map(c=>{
+      const tObj=teacher(c.teacherId);
+      const otherSubjectTeachers=(DB.teachers||[]).filter(t=>String(t.id)!==String(c.teacherId)&&c.subject&&t.subject===c.subject);
+      const enrolls=getCourseEnrollmentDetails(c.id);
+      const totalRev=enrolls.reduce((sum,e)=>sum+e.amount,0);
+      return `<tr>
+        <td><b>${esc(c.title)}</b><div class="badges" style="margin-top:4px"><span class="badge">${esc(c.grade||"—")}</span>${c.pkg?`<span class="badge">${esc(c.pkg)}</span>`:""}</div></td>
+        <td style="min-width:150px">
+          ${tObj?`<button type="button" class="badge grn enroll-course-chip" onclick="openAdminTeacherPage('${esc(tObj.id)}')">👨‍🏫 ${esc(tObj.name)}${tObj.subject?` · ${esc(tObj.subject)}`:""}</button>`:`<span class="muted">غير محدد</span>`}
+          ${otherSubjectTeachers.length?`<div class="muted" style="font-size:11px;margin-top:4px">مدرسو نفس المادة: ${otherSubjectTeachers.map(t=>`<a href="#" onclick="openAdminTeacherPage('${esc(t.id)}');return false">${esc(t.name)}</a>`).join("، ")}</div>`:""}
+        </td>
+        <td style="min-width:210px">
+          ${enrolls.length?`<div class="stu-enroll-list">
+            <div class="badges">
+              <span class="badge grn">${enrolls.length} طالب</span>
+              ${totalRev>0?`<span class="badge">${esc(totalRev)} جنيه</span>`:""}
+            </div>
+            <div class="badges">
+              ${enrolls.slice(0,3).map(e=>`<span class="badge">${esc(e.name)}${e.amount?` (${esc(e.amount)}ج)`:""}</span>`).join("")}
+              ${enrolls.length>3?`<span class="badge">+${enrolls.length-3}</span>`:""}
+            </div>
+            <button type="button" class="btn ghost sm" onclick="openCourseStudentsModal('${esc(c.id)}')">عرض الطلاب والمدفوعات (${enrolls.length})</button>
+          </div>`:`<span class="muted">لا يوجد طلاب مشتركون بعد</span>`}
+        </td>
+        <td><b>${c.price?esc(c.price)+" جنيه":"مجاني"}</b><br><small class="muted">${(c.lessons||[]).length} درس</small></td>
+        <td>
+          <div class="card-actions" style="gap:4px">
+            <button class="btn green sm" data-cid="${esc(c.id)}" onclick="openCourseLessons(this.dataset.cid)">الدروس</button>
+            <button class="btn ghost sm" data-id="${esc(c.id)}" onclick="editCourse(this.dataset.id)">تعديل</button>
+            <button class="btn sm" data-id="${esc(c.id)}" onclick="mediaForm(this.dataset.id,-1,true)">غلاف</button>
+            ${tObj?`<button class="btn ghost sm" data-tid="${esc(tObj.id)}" onclick="openAdminTeacherPage(this.dataset.tid)">صفحة المدرس</button>`:""}
+            <button class="btn red sm" onclick="confirmDelItem('courses','${esc(c.id)}')">حذف</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join("")||`<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">لا توجد كورسات مطابقة.</td></tr>`}
+  </tbody></table></div>`;
+}
+function renderAdminCoursesPanel(coursesList){
+  return `<div class="panel">
+    <div class="sec-head">
+      <div><h2>الكورسات</h2><p class="sub">عرض كل كورس مع المدرسين المرتبطين والطلاب المشتركين ومدفوعاتهم.</p></div>
+      <button class="btn green sm" onclick="addCourse('${esc(adminTeacherFilter||"")}')">+ إضافة</button>
+    </div>
+    <div class="sub-filters">
+      <input type="search" placeholder="بحث باسم الكورس أو المدرس أو الطالب أو الصف..." value="${esc(adminCourseSearch)}" oninput="filterAdminCourses(this.value)">
+    </div>
+    <div id="adminCoursesTableWrap">${renderAdminCoursesRowsHtml(coursesList)}</div>
+  </div>`;
+}
+function openCourseStudentsModal(cid){
+  const cObj=course(cid);
+  if(!cObj){toast("الكورس غير موجود");return}
+  const tObj=teacher(cObj.teacherId);
+  const enrolls=getCourseEnrollmentDetails(cid);
+  const totalRev=enrolls.reduce((sum,e)=>sum+e.amount,0);
+  modal(`<div class="pay-card">
+    <h3>الطلاب المشتركون · ${esc(cObj.title)}</h3>
+    <div class="enroll-detail-grid" style="margin:8px 0">
+      <div><small>المدرس</small><b>${esc(tObj?.name||"—")}${tObj?.subject?` · ${esc(tObj.subject)}`:""}</b></div>
+      <div><small>عدد الطلاب</small><b>${enrolls.length} طالب</b></div>
+      <div><small>إجمالي المدفوعات</small><b>${esc(totalRev)} جنيه</b></div>
+    </div>
+    <div class="tbl"><table><thead><tr><th>الطالب</th><th>التواصل</th><th>دفع كام</th><th>متى</th><th>الطريقة</th><th>إجراء</th></tr></thead><tbody>
+      ${enrolls.map(e=>`<tr>
+        <td><b>${esc(e.name)}</b>${e.grade?`<br><small class="muted">${esc(e.grade)}</small>`:""}</td>
+        <td dir="ltr">${esc(e.contact||"—")}</td>
+        <td><span class="badge ${e.amount?"grn":""}">${e.amount?esc(e.amount)+" جنيه":"مجاني"}</span></td>
+        <td><small>${esc(e.dateStr||"—")}</small></td>
+        <td>${esc(e.methodLabel||"—")}</td>
+        <td><button type="button" class="btn red sm" onclick="closeModal();confirmDelItem('enrollments','${esc(e.enrollmentId)}')">إلغاء الاشتراك</button></td>
+      </tr>`).join("")||`<tr><td colspan="6" class="muted" style="text-align:center;padding:16px">لا يوجد طلاب مشتركون في هذا الكورس.</td></tr>`}
+    </tbody></table></div>
+    <div class="card-actions" style="margin-top:12px">
+      <button type="button" class="btn ghost" onclick="closeModal()">إغلاق</button>
+    </div>
+  </div>`);
+}
 function adminPage(){if(!preview&&!isCloudAdmin())return googleAccount();if(!guard("admin"))return `<div class="wrap"><div class="panel"><h1>لوحة تحكم الأدمن</h1><p>الصفحة دي للأدمن بس.</p><button class="btn" onclick="demoLogin('admin')">دخول أدمن تجريبي</button></div></div>`;
 const secs=[["overview","نظرة عامة"],["homeBuilder","الصفحة الرئيسية والودجات"],["branding","الهوية واللوجو والألوان"],["menus","القوائم والهيدر والفوتر"],["members","الأعضاء والصلاحيات"],["students","المشتركين"],["teachers","المدرسين"],["subjects","المواد والصفوف"],["courses","الكورسات والباقات"],["lessons","الدروس"],["enrollments","الاشتراكات وطلبات الدفع"],["paymentSettings","إعدادات الدفع"],["results","الواجبات والامتحانات"],["forum","المنتدى"],["sessions","الجلسات المباشرة"],["join","طلبات الانضمام"],["support","تذاكر الدعم"],["settings","إعدادات ونسخ احتياطي"]];
 let body="";
@@ -3967,7 +4125,7 @@ if(adminSec==="teachers")body=selectedAdminTeacherId?renderAdminTeacherDetail(se
 if(adminSec==="subjects")body=crudTable("المواد",DB.subjects,[["المادة",r=>r.name],["الصف",r=>r.grade],["الكورسات",r=>DB.courses.filter(c=>c.subject===r.name&&c.grade===r.grade).length],["المدرسين",r=>DB.teachers.filter(t=>t.subject===r.name).length]],"addSubject()","subjects");
 if(adminSec==="courses"){
   const filteredCourses=adminTeacherFilter?DB.courses.filter(c=>String(c.teacherId)===String(adminTeacherFilter)):DB.courses;
-  body=teacherFilterBar(adminTeacherFilter,filteredCourses.length)+crudTable("الكورسات",filteredCourses,[["العنوان",r=>r.title],["المدرس",r=>(teacher(r.teacherId)||{}).name],["الصف",r=>r.grade],["السعر",r=>r.price+" جنيه"],["الدروس",r=>(r.lessons||[]).length],["الباقة",r=>r.pkg]],`addCourse('${esc(adminTeacherFilter||"")}')`,"courses",r=>`<button class="btn green sm" data-cid="${esc(r.id)}" onclick="openCourseLessons(this.dataset.cid)">الدروس</button> <button class="btn sm" data-tid="${esc(r.teacherId)}" onclick="openAdminTeacherPage(this.dataset.tid)">صفحة المدرس</button> `);
+  body=teacherFilterBar(adminTeacherFilter,filteredCourses.length)+renderAdminCoursesPanel(filteredCourses);
 }
 if(adminSec==="lessons")body=lessonManager();
 if(adminSec==="enrollments")body=((preview||hasPermission("manageEnrollments"))?pendingPanel():"")+renderEnrollmentsPanel();

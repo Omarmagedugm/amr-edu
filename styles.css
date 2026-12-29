@@ -733,5 +733,11 @@ section{margin:58px 0}.sec-head{border-bottom:1.5px solid var(--ink);padding-bot
 .assess-solve-q p{margin:0 0 6px;font-weight:800}
 .assess-solve-q label{display:flex;align-items:center;gap:6px;margin:4px 0;cursor:pointer}
 
+/* Student enrollment payments & course student lists */
+.stu-enroll-list{display:flex;flex-direction:column;gap:6px}
+.stu-enroll-item{padding:6px 8px;border:1px solid var(--stroke);border-radius:10px;background:var(--soft);display:flex;flex-direction:column;gap:2px}
+.stu-enroll-top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.stu-total-paid{font-size:12px;color:var(--ink);padding-top:2px}
+
 
 
