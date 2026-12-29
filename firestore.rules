@@ -197,6 +197,22 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidAssessment(data) {
+      return data.keys().hasAll(['courseId', 'type', 'title', 'description', 'dueDate', 'totalPoints', 'link', 'questions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['courseId', 'type', 'title', 'description', 'dueDate', 'totalPoints', 'link', 'questions', 'createdAt', 'updatedAt'])
+        && data.courseId is string && isValidId(data.courseId)
+        && data.type in ['امتحان', 'واجب']
+        && isNonEmptyStr(data.title, 160)
+        && isBoundedStr(data.description, 3000)
+        && isBoundedStr(data.dueDate, 80)
+        && data.totalPoints is number && data.totalPoints >= 0 && data.totalPoints <= 1000
+        && isBoundedStr(data.link, 1000)
+        && (data.link == '' || data.link.matches('https://.*') || data.link.matches('http://.*'))
+        && data.questions is list && data.questions.size() <= 50 && (data.questions.size() == 0 || data.questions[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidForumPost(data) {
       return data.keys().hasAll(['courseId', 'authorUid', 'author', 'text', 'reply', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['courseId', 'authorUid', 'author', 'text', 'reply', 'createdAt', 'updatedAt'])
@@ -268,12 +284,13 @@ service cloud.firestore {
 
     function isValidSupportTicket(data) {
       return data.keys().hasAll(['ownerUid', 'name', 'contact', 'category', 'text', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerUid', 'name', 'contact', 'category', 'text', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'name', 'contact', 'category', 'text', 'reply', 'status', 'createdAt', 'updatedAt'])
         && data.ownerUid is string && isValidId(data.ownerUid)
         && isNonEmptyStr(data.name, 120)
         && isNonEmptyStr(data.contact, 120)
         && data.category in ['اشتراك', 'حساب', 'كورس', 'أخرى']
         && isNonEmptyStr(data.text, 2000)
+        && isBoundedStr(data.get('reply', ''), 2000)
         && data.status in ['مفتوحة', 'مغلقة']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -370,7 +387,7 @@ service cloud.firestore {
 
     // ===== Courses =====
     match /courses/{courseId}/media/{lessonId} {
-      allow get: if isAdmin() || (isVerified()
+      allow get: if hasPermission('manageLessons') || isAdmin() || (isSignedIn()
         && exists(/databases/$(database)/documents/courses/$(courseId))
         && exists(/databases/$(database)/documents/enrollments/$(request.auth.uid + '_' + courseId)));
       allow create, update: if hasPermission('manageLessons') && isValidId(lessonId)
@@ -408,6 +425,20 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['courseId', 'title', 'when']);
       allow delete: if isValidId(sessionId) && hasPermission('manageCourses');
+    }
+
+    // ===== Assessments (Exams & Homework) =====
+    match /assessments/{assessmentId} {
+      allow get: if isValidId(assessmentId);
+      allow list: if true;
+      allow create: if isValidId(assessmentId) && hasPermission('manageCourses') && isValidAssessment(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/courses/$(incoming().courseId));
+      allow update: if isValidId(assessmentId) && hasPermission('manageCourses') && isValidAssessment(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['courseId', 'type', 'title', 'description', 'dueDate', 'totalPoints', 'link', 'questions', 'updatedAt']);
+      allow delete: if isValidId(assessmentId) && hasPermission('manageCourses');
     }
 
     // ===== Forum Q&A =====
@@ -486,8 +517,8 @@ service cloud.firestore {
     }
 
     match /requests/{id} {
-      allow get, list: if hasPermission('manageEnrollments') || (isVerified() && existing().studentId == request.auth.uid);
-      allow create: if isVerified() && isValidId(id) && isValidId(incoming().courseId)
+      allow get, list: if hasPermission('manageEnrollments') || (isSignedIn() && existing().studentId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(id) && isValidId(incoming().courseId)
         && incoming().keys().hasAll(['courseId', 'studentId', 'studentName', 'contact', 'createdAt'])
         && incoming().keys().hasOnly(['courseId', 'studentId', 'studentName', 'contact', 'reference', 'paymentMethod', 'paymentStatus', 'paymentReference', 'senderPhone', 'receiptUrl', 'amount', 'createdAt', 'updatedAt'])
         && incoming().studentId == request.auth.uid
@@ -511,7 +542,7 @@ service cloud.firestore {
         && incoming().get('updatedAt', request.time) == request.time
         && !exists(/databases/$(database)/documents/enrollments/$(id))
         && get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.price > 0;
-      allow update: if isVerified() && isValidId(id) && (
+      allow update: if isSignedIn() && isValidId(id) && (
         (
           hasPermission('manageEnrollments')
           && incoming().studentId == existing().studentId
@@ -544,11 +575,11 @@ service cloud.firestore {
 
     // ===== Enrollments =====
     match /enrollments/{enrollmentId} {
-      allow get: if isValidId(enrollmentId) && isVerified() && (hasPermission('manageEnrollments') || existing().studentId == request.auth.uid);
-      allow list: if isVerified() && (hasPermission('manageEnrollments') || existing().studentId == request.auth.uid);
-      allow create: if isValidId(enrollmentId) && isVerified() && isValidEnrollment(incoming())
+      allow get: if isValidId(enrollmentId) && (hasPermission('manageEnrollments') || (isSignedIn() && existing().studentId == request.auth.uid));
+      allow list: if hasPermission('manageEnrollments') || (isSignedIn() && existing().studentId == request.auth.uid);
+      allow create: if isValidId(enrollmentId) && isValidEnrollment(incoming())
         && enrollmentId == incoming().studentId + '_' + incoming().courseId
-        && (hasPermission('manageEnrollments') || (incoming().studentId == request.auth.uid
+        && (hasPermission('manageEnrollments') || (isSignedIn() && incoming().studentId == request.auth.uid
           && get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.price == 0))
         && incoming().createdAt == request.time
         && exists(/databases/$(database)/documents/courses/$(incoming().courseId));
@@ -576,23 +607,24 @@ service cloud.firestore {
         && incoming().courseId == existing().courseId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'total', 'title', 'type', 'updatedAt']);
       allow delete: if isValidId(resultId) && isAdmin();
     }
 
     // ===== Support Tickets =====
     match /support/{ticketId} {
-      allow get: if isValidId(ticketId) && isVerified() && (isAdmin() || existing().ownerUid == request.auth.uid);
-      allow list: if isVerified() && (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow get: if isValidId(ticketId) && isVerified() && (hasPermission('manageSupport') || existing().ownerUid == request.auth.uid);
+      allow list: if isVerified() && (hasPermission('manageSupport') || existing().ownerUid == request.auth.uid);
       allow create: if isValidId(ticketId) && isVerified() && isValidSupportTicket(incoming())
         && incoming().ownerUid == request.auth.uid
         && incoming().status == 'مفتوحة'
+        && incoming().get('reply', '') == ''
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isValidId(ticketId) && isAdmin() && isValidSupportTicket(incoming())
+      allow update: if isValidId(ticketId) && hasPermission('manageSupport') && isValidSupportTicket(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['reply', 'status', 'updatedAt']);
       allow delete: if isValidId(ticketId) && isAdmin();
     }
 

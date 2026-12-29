@@ -98,11 +98,6 @@ function handleFirestoreError(error, operationType, path) {
   throw new Error(JSON.stringify(errInfo));
 }
 
-function isVerifiedOrGoogle(user) {
-  return Boolean(user && (user.emailVerified
-    || (user.providerData || []).some((p) => p.providerId === 'google.com')));
-}
-
 function isBootstrapAdmin(user) {
   return Boolean(
     user &&
@@ -340,10 +335,11 @@ async function loadPublicData() {
 
 async function loadSecondaryPublicData() {
   if (!db) return null;
-  const result = { sessions: [], forum: [] };
+  const result = { sessions: [], forum: [], assessments: [] };
   const specs = [
     ['sessions', 50],
     ['forum', 100],
+    ['assessments', 100],
   ];
   await Promise.all(
     specs.map(async ([colName, maxDocs]) => {
@@ -359,7 +355,7 @@ async function loadSecondaryPublicData() {
 }
 
 async function loadRoleData() {
-  if (!db || !currentUser || !currentUser.emailVerified) {
+  if (!db || !currentUser) {
     return { enrollments: [], results: [], users: [], support: [], join: [], requests: [] };
   }
   const uid = currentUser.uid;
@@ -382,6 +378,11 @@ async function loadRoleData() {
     (enSnap) => { out.enrollments = enSnap.docs.map((d) => ({ id: d.id, ...d.data() })); },
     (error) => { handleFirestoreError(error, OperationType.LIST, 'enrollments'); }
   );
+
+  if (!currentUser.emailVerified) {
+    await Promise.all([requestsTask, enrollmentsTask]);
+    return out;
+  }
 
   const resultsTask = getDocs(
     isAdminUser
@@ -655,6 +656,25 @@ async function enrollInCourse(courseId, studentName) {
   }
 }
 
+async function manualEnrollStudent(studentId, studentName, courseId) {
+  if (!db || !hasPermission('manageEnrollments')) throw new Error('Permission required');
+  const sid = safeId(studentId, 'u');
+  const cid = safeId(courseId, 'c');
+  const docId = `${sid}_${cid}`;
+  const payload = {
+    studentId: sid,
+    courseId: cid,
+    studentName: str(studentName || 'طالب', 120),
+    createdAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'enrollments', docId), payload);
+    return { id: docId, ...payload };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `enrollments/${docId}`);
+  }
+}
+
 async function submitExamOrHw({ courseId, type, title, score, total, answer, pointsDelta }) {
   if (!db || !currentUser) throw new Error('Sign in required');
   const cid = safeId(courseId, 'c');
@@ -755,6 +775,21 @@ async function submitSupport(payload) {
   }
 }
 
+async function replySupportTicket(ticketId, reply, status) {
+  if (!db || !hasPermission('manageSupport')) throw new Error('Permission required');
+  const payload = {
+    reply: str(reply || '', 2000).trim(),
+    updatedAt: serverTimestamp(),
+  };
+  if (status === 'مفتوحة' || status === 'مغلقة') payload.status = status;
+  try {
+    await updateDoc(doc(db, 'support', String(ticketId)), payload);
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `support/${ticketId}`);
+  }
+}
+
 async function submitJoin(payload) {
   if (!db || !currentUser) throw new Error('Sign in required');
   const data = {
@@ -841,7 +876,16 @@ async function saveLesson(courseId, title, source, lessonId) {
 }
 async function readLesson(cid, id) {
   if (!currentUser) throw new Error('Login required');
-  return (await getDocFromServer(doc(db,'courses',String(cid),'media',String(id)))).data();
+  const ref = doc(db, 'courses', String(cid), 'media', String(id));
+  try {
+    return (await getDocFromServer(ref)).data();
+  } catch (err) {
+    try {
+      return (await getDoc(ref)).data();
+    } catch {
+      throw err;
+    }
+  }
 }
 async function saveCourseCover(cid, coverImage) {
   if (!hasPermission('manageCourses')) throw new Error('Permission required');
@@ -911,7 +955,7 @@ async function savePaymentSettings(settings) {
 }
 
 async function uploadReceipt(file, progress) {
-  if (!isVerifiedOrGoogle(currentUser)) throw new Error('فعّل بريدك الإلكتروني أولاً قبل إرسال إثبات الدفع');
+  if (!currentUser) throw new Error('يرجى تسجيل الدخول أولاً');
   if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     throw new Error('صيغة الإيصال غير مدعومة (JPG / PNG / WebP)');
   }
@@ -1283,7 +1327,7 @@ const MEMBER_PERMISSIONS = [
   'manageCourses', 'manageLessons', 'manageMembers', 'manageEnrollments', 'manageSupport',
 ];
 
-async function updateMemberAccess(uid, { role, status, permissions = [] } = {}) {
+async function updateMemberAccess(uid, { name, grade, role, status, permissions = [] } = {}) {
   if (!db || !isAdminUser) throw new Error('صلاحية الأدمن مطلوبة لتعديل العضو.');
   if (!currentUser?.emailVerified) throw new Error('يرجى تفعيل بريدك الإلكتروني أولاً.');
   const memberId = str(uid, 128).trim();
@@ -1308,10 +1352,16 @@ async function updateMemberAccess(uid, { role, status, permissions = [] } = {}) 
       permissions: cleanPermissions,
       updatedAt: serverTimestamp(),
     };
-    if (typeof existingData.name !== 'string' || !existingData.name.trim() || existingData.name.length > 120) {
+    const requestedName = typeof name === 'string' ? name.trim() : '';
+    const requestedGrade = typeof grade === 'string' ? grade.trim() : '';
+    if (requestedName) {
+      updatePayload.name = str(requestedName, 120);
+    } else if (typeof existingData.name !== 'string' || !existingData.name.trim() || existingData.name.length > 120) {
       updatePayload.name = str((existingData.name || 'مستخدم').trim() || 'مستخدم', 120);
     }
-    if (typeof existingData.grade !== 'string' || existingData.grade.length > 80) {
+    if (requestedGrade) {
+      updatePayload.grade = str(requestedGrade, 80);
+    } else if (typeof existingData.grade !== 'string' || existingData.grade.length > 80) {
       updatePayload.grade = str(existingData.grade || 'الثالث الثانوي', 80);
     }
     if (typeof existingData.points !== 'number' || !Number.isFinite(existingData.points) || existingData.points < 0 || existingData.points > 100000) {
@@ -1383,6 +1433,79 @@ async function gradeResultDoc(id, score) {
     return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `results/${id}`);
+  }
+}
+
+async function editResultDoc(id, data) {
+  if (!db || !isAdminUser) throw new Error('Admin required');
+  const payload = { updatedAt: serverTimestamp() };
+  if (data.title !== undefined) payload.title = str(data.title, 160).trim() || 'نتيجة';
+  if (data.type === 'امتحان' || data.type === 'واجب') payload.type = data.type;
+  if (data.total !== undefined) payload.total = Math.max(1, Math.min(1000, Number(data.total) || 10));
+  if (data.score === null) payload.score = null;
+  else if (data.score !== undefined) payload.score = Math.max(0, Number(data.score) || 0);
+  try {
+    await updateDoc(doc(db, 'results', String(id)), payload);
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `results/${id}`);
+  }
+}
+
+function normalizeAssessmentQuestions(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 50).map((q) => ({
+    text: str(q?.text || '', 500).trim(),
+    options: Array.isArray(q?.options)
+      ? q.options.slice(0, 6).map((o) => str(o || '', 200).trim()).filter(Boolean)
+      : [],
+    correct: Math.max(0, Math.min(5, Number(q?.correct) || 0)),
+  })).filter((q) => q.text && q.options.length >= 2);
+}
+
+async function createAssessment(data) {
+  if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
+  const id = `a_${Date.now()}`;
+  const link = str(data.link || '', 1000).trim();
+  if (link && !/^https?:\/\//i.test(link)) throw new Error('الرابط يجب أن يبدأ بـ https:// أو http://');
+  const payload = {
+    courseId: safeId(data.courseId, 'c'),
+    type: data.type === 'واجب' ? 'واجب' : 'امتحان',
+    title: str(data.title, 160).trim(),
+    description: str(data.description || '', 3000).trim(),
+    dueDate: str(data.dueDate || '', 80).trim(),
+    totalPoints: Math.max(0, Math.min(1000, Number(data.totalPoints) || 0)),
+    link,
+    questions: normalizeAssessmentQuestions(data.questions),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'assessments', id), payload);
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `assessments/${id}`);
+  }
+}
+
+async function updateAssessment(id, data) {
+  if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
+  const link = data.link !== undefined ? str(data.link || '', 1000).trim() : undefined;
+  if (link && !/^https?:\/\//i.test(link)) throw new Error('الرابط يجب أن يبدأ بـ https:// أو http://');
+  const payload = { updatedAt: serverTimestamp() };
+  if (data.courseId !== undefined) payload.courseId = safeId(data.courseId, 'c');
+  if (data.type !== undefined) payload.type = data.type === 'واجب' ? 'واجب' : 'امتحان';
+  if (data.title !== undefined) payload.title = str(data.title, 160).trim();
+  if (data.description !== undefined) payload.description = str(data.description || '', 3000).trim();
+  if (data.dueDate !== undefined) payload.dueDate = str(data.dueDate || '', 80).trim();
+  if (data.totalPoints !== undefined) payload.totalPoints = Math.max(0, Math.min(1000, Number(data.totalPoints) || 0));
+  if (link !== undefined) payload.link = link;
+  if (data.questions !== undefined) payload.questions = normalizeAssessmentQuestions(data.questions);
+  try {
+    await updateDoc(doc(db, 'assessments', String(id)), payload);
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `assessments/${id}`);
   }
 }
 
@@ -1460,10 +1583,12 @@ async function init() {
       seedInitialData,
 
       enrollInCourse,
+      manualEnrollStudent,
       submitExamOrHw,
       postForumQuestion,
       replyForumPost,
       submitSupport,
+      replySupportTicket,
       submitJoin,
       createTeacher,
       updateTeacher,
@@ -1484,6 +1609,9 @@ async function init() {
       updateMemberAccess,
       updateOwnProfile,
       gradeResultDoc,
+      editResultDoc,
+      createAssessment,
+      updateAssessment,
       updateDocStatus,
     };
     window.FRAME_FB = api;

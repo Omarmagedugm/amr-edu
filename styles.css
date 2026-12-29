@@ -687,5 +687,51 @@ section{margin:58px 0}.sec-head{border-bottom:1.5px solid var(--ink);padding-bot
 .hbar .search-pill::before,.hbar .search-pill::after{content:none!important;display:none!important}
 .hbar .search-pill svg{display:block;flex-shrink:0}
 
+/* Enriched admin enrollments & payment requests */
+.pay-search-bar{margin:10px 0}
+.pay-search-bar input{width:100%}
+.enroll-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 12px;margin:8px 0;padding:10px;border:1.5px solid var(--stroke);border-radius:12px;background:var(--soft)}
+.enroll-detail-grid>div{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0;font-size:13px}
+.enroll-detail-grid small{display:block;width:100%;font-size:11px;font-weight:800;opacity:.72}
+.enroll-detail-grid code{font-size:11px;word-break:break-all}
+.enroll-courses-list{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.enroll-courses-list small{font-size:12px;font-weight:800}
+.enroll-course-chip{cursor:pointer;border:1.5px solid var(--stroke);font:inherit;font-size:12px}
+.enroll-mini-thumb{display:inline-flex;padding:0;border:1.5px solid var(--stroke);border-radius:10px;overflow:hidden;cursor:pointer;background:var(--paper);width:64px;height:64px}
+.enroll-mini-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.enroll-uid{font-size:10px;opacity:.75;word-break:break-all}
+
+/* Admin subscribers tabs & filters */
+.sub-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 10px}
+.sub-tab{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border:1.5px solid var(--stroke);border-radius:12px;background:var(--soft);color:var(--ink);font:inherit;font-size:14px;font-weight:800;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.sub-tab b{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:22px;padding:0 7px;border-radius:999px;background:var(--paper);border:1px solid var(--stroke);font-size:12px;font-weight:900}
+.sub-tab.on{background:var(--navy,#082D57);border-color:var(--navy,#082D57);color:#fff}
+.sub-tab.on b{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.35);color:#fff}
+.sub-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 14px;padding:10px;border:1.5px solid var(--stroke);border-radius:12px;background:var(--soft)}
+.sub-filters input[type="search"]{flex:1 1 220px;min-width:180px}
+.sub-filters select{flex:0 1 auto;min-width:130px}
+.sub-count{margin-inline-start:auto;font-size:12px;font-weight:800;white-space:nowrap}
+.sub-linked-box{margin-top:18px;padding-top:14px;border-top:1.5px dashed var(--stroke)}
+.sub-linked-box h3{margin:0 0 2px;font-size:16px}
+@media(max-width:640px){
+  .sub-filters{flex-direction:column;align-items:stretch}
+  .sub-filters input[type="search"],.sub-filters select{width:100%;min-width:0}
+  .sub-count{margin-inline-start:0}
+}
+
+/* Assessments (exams & homework) builder and viewer */
+.assess-q-list{display:flex;flex-direction:column;gap:10px;margin:10px 0}
+.assess-q-box{border:1.5px solid var(--stroke);border-radius:12px;padding:10px;background:var(--soft)}
+.assess-q-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-weight:800;font-size:13px}
+.assess-q-opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:6px;margin-top:8px}
+.assess-opt-row{display:flex;align-items:center;gap:6px;font-size:12px}
+.assess-opt-row input[type="text"]{flex:1;min-width:0}
+.assess-card{display:flex;flex-direction:column;gap:8px;padding:14px;border:1.5px solid var(--stroke);border-radius:14px;background:var(--paper);margin-bottom:10px}
+.assess-card-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.assess-card-head h3{margin:0;font-size:16px}
+.assess-solve-q{margin:10px 0;padding:10px;border:1.5px solid var(--stroke);border-radius:10px;background:var(--soft)}
+.assess-solve-q p{margin:0 0 6px;font-weight:800}
+.assess-solve-q label{display:flex;align-items:center;gap:6px;margin:4px 0;cursor:pointer}
+
 
 

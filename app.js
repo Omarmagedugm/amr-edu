@@ -156,7 +156,7 @@ if(!DB||!DB.courses||!DB.courses.length){DB=mkCourses(seed());ensureSite(DB);sav
     students:[],
     subjects:Array.isArray(cached?.subjects)?cached.subjects:[],
     courses:Array.isArray(cached?.courses)?cached.courses:[],
-    results:[],forum:[],sessions:[],support:[],join:[],enrollments:[],leaderboard:[],requests:[]
+    results:[],forum:[],sessions:[],assessments:[],support:[],join:[],enrollments:[],leaderboard:[],requests:[]
   });
   cachedBootHasData=Boolean(cached&&(DB.teachers.length||DB.courses.length||DB.subjects.length));
 }
@@ -179,7 +179,7 @@ function ensureCloudReady(){
     fbImportPromise=new Promise((resolve)=>{
       const done=()=>resolve(isCloudReady());
       window.addEventListener("frame-fb-ready",done,{once:true});
-      import("./firebase-client.js?v=20261229d").catch(()=>{
+      import("./firebase-client.js?v=20261229k").catch(()=>{
         fbImportPromise=null;
         if(!cloudState.loaded){cloudState.failed=true;render()}
         resolve(false);
@@ -208,7 +208,7 @@ function saveSite(silent){
 }
 let session=preview&&JSON.parse(localStorage.getItem("frame_session")||localStorage.getItem("noor_session")||"null");
 if(session&&session.auth==="google")session=null;
-let view={name:"home"},filters={grade:"",track:"",sgrade:"الثالث الثانوي",cgrade:"",cq:""},adminSec="overview",adminTeacherFilter="",selectedAdminTeacherId="",teacherSec="overview",courseTab="about",builderSub="widgets",authTab="login",payFilter="pending_verification",dark=false,cloudState={loaded:cachedBootHasData,hasCloudData:cachedBootHasData};
+let view={name:"home"},filters={grade:"",track:"",sgrade:"الثالث الثانوي",cgrade:"",cq:""},adminSec="overview",adminTeacherFilter="",selectedAdminTeacherId="",teacherSec="overview",courseTab="about",builderSub="widgets",authTab="login",payFilter="pending_verification",paySearch="",dark=false,cloudState={loaded:cachedBootHasData,hasCloudData:cachedBootHasData};
 let paymentSettingsState=null,paymentSettingsLoaded=false,checkoutState={courseId:null,method:null,file:null,previewUrl:"",submitting:false};
 const DEFAULT_PAY_SETTINGS={instapayEnabled:false,instapayIpa:"",instapayPhone:"",walletEnabled:false,walletNumbers:[],fawryEnabled:false,fawryCodeOrPhone:"",fawryInstructions:""};
 const PAY_WALLET_PRESETS=["فودافون كاش","اتصالات كاش","أورنج كاش","وي باي","محفظة بنكية"];
@@ -394,6 +394,7 @@ async function loadSecondaryPublicIfNeeded(force=false){
     if(!sec)return;
     if(Array.isArray(sec.sessions))DB.sessions=sec.sessions;
     if(Array.isArray(sec.forum))DB.forum=sec.forum;
+    if(Array.isArray(sec.assessments))DB.assessments=sec.assessments;
     if(Array.isArray(sec.leaderboard))DB.leaderboard=sec.leaderboard;
     if(["course","student","admin","teacherPanel"].includes(view.name))render();
   }catch{}
@@ -699,9 +700,12 @@ function mediaForm(cid,index=-1,cover=false){
   if(!hasPermission(cover?"manageCourses":"manageLessons")){toast("لا تملك صلاحية نشر هذا المحتوى");return}
   const c=course(cid);if(!c)return;
   const l=c.lessons[index];
-  const initKind=l?"keep":"youtube";
+  const initKind=l?(l.pdf||l.mediaType==="pdf"?"pdf_url":l.mediaType==="storage"?"storage_url":"youtube"):"youtube";
+  const localYt=l&&typeof (l.youtube||l.videoUrl||l.url)==="string"&&youtubeId(l.youtube||l.videoUrl||l.url)?(l.youtube||l.videoUrl||l.url):"";
+  const localVid=l&&typeof (l.videoUrl||l.mediaUrl||l.url)==="string"&&/^https:\/\/(firebasestorage\.googleapis\.com|res\.cloudinary\.com)/.test(l.videoUrl||l.mediaUrl||l.url)?(l.videoUrl||l.mediaUrl||l.url):"";
+  const localPdf=l&&typeof (l.pdfUrl||l.url)==="string"&&safePdfUrl(l.pdfUrl||l.url)?(l.pdfUrl||l.url):"";
   modal(`<form data-id="${esc(cid)}" data-index="${index}" data-palette="0" onsubmit="event.preventDefault();publishMedia(this)">
-    <h3>${cover?"تحديث غلاف الكورس":l?"تعديل الدرس":"إضافة درس"} · ${esc(c.title)}</h3>
+    <h3>${cover?"تحديث غلاف الكورس":l?"تعديل الدرس والرابط":"إضافة درس"} · ${esc(c.title)}</h3>
     <fieldset>
     ${cover?`<label>مصدر الصورة المصغرة<select name="kind" onchange="previewMedia(this.form)">
       <option value="cover">رفع صورة يدويًا (JPEG / PNG / WebP)</option>
@@ -712,15 +716,17 @@ function mediaForm(cid,index=-1,cover=false){
     <label hidden>رابط الفيديو (YouTube)<input name="youtube" type="url" dir="ltr" placeholder="https://youtu.be/…" oninput="previewMedia(this.form)"></label>
     <div hidden class="thumb-actions"><button type="button" class="btn ghost sm" onclick="cycleCoverPalette(this.form)">تغيير لون التصميم</button></div>`:
     `<label>عنوان الدرس<input name="lessonTitle" maxlength="160" required value="${esc(l?.title||"")}"></label>
-    <label>نوع المحتوى<select name="kind" onchange="previewMedia(this.form)">
-      ${l?`<option value="keep" selected>الاحتفاظ بالمحتوى الحالي (تعديل العنوان فقط)</option>`:""}
+    <label>نوع المحتوى<select name="kind" onchange="this.form._userPickedKind=true;previewMedia(this.form)">
       <option value="youtube" ${initKind==="youtube"?"selected":""}>رابط يوتيوب (YouTube)</option>
+      <option value="storage_url" ${initKind==="storage_url"?"selected":""}>رابط فيديو مباشر (Cloudinary / Firebase)</option>
       <option value="storage">رفع ملف فيديو (MP4 / WebM)</option>
       <option value="pdf">رفع ملف PDF</option>
-      <option value="pdf_url">رابط ملف PDF خارجي (HTTPS / Google Drive)</option>
+      <option value="pdf_url" ${initKind==="pdf_url"?"selected":""}>رابط ملف PDF خارجي (HTTPS / Google Drive)</option>
+      ${l?`<option value="keep">الاحتفاظ بالمحتوى الحالي (تعديل العنوان فقط)</option>`:""}
     </select></label>
-    <label>رابط الفيديو (YouTube)<input name="youtube" type="url" dir="ltr" placeholder="https://youtu.be/…" oninput="previewMedia(this.form)"></label>
-    <label hidden>رابط ملف PDF<input name="pdfUrl" type="url" dir="ltr" placeholder="https://…/file.pdf أو رابط Google Drive" oninput="previewMedia(this.form)"></label>
+    <label ${initKind==="youtube"?"":"hidden"}>رابط الفيديو (YouTube)<input name="youtube" type="url" dir="ltr" value="${esc(localYt)}" placeholder="https://youtu.be/…" oninput="previewMedia(this.form)"></label>
+    <label ${initKind==="storage_url"?"":"hidden"}>رابط الفيديو المباشر<input name="videoUrl" type="url" dir="ltr" value="${esc(localVid)}" placeholder="https://res.cloudinary.com/p62r4twp/video/upload/…" oninput="previewMedia(this.form)"></label>
+    <label ${initKind==="pdf_url"?"":"hidden"}>رابط ملف PDF<input name="pdfUrl" type="url" dir="ltr" value="${esc(localPdf)}" placeholder="https://…/file.pdf أو رابط Google Drive" oninput="previewMedia(this.form)"></label>
     <label hidden><span class="file-hint">فيديو MP4 أو WebM حتى 1 جيجابايت</span><input name="mediaFile" type="file" accept="video/mp4,video/webm" onchange="previewMedia(this.form)"></label>`}
     <div class="media-preview"></div>
     <button class="btn green">${l?"حفظ التعديلات":"حفظ ونشر"}</button> <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
@@ -728,16 +734,31 @@ function mediaForm(cid,index=-1,cover=false){
   const f=document.querySelector("#modal form");
   previewMedia(f);
   if(!cover&&l&&isCloudUser()&&window.FRAME_FB?.readLesson){
+    const st=f.querySelector("[role=status]");
+    if(st)st.textContent="جاري جلب الرابط الحالي للدرس…";
     window.FRAME_FB.readLesson(cid,l.id).then(src=>{
-      if(!f.isConnected||!src)return;
-      f._existingSource=src;
-      if(src.kind==="youtube"&&src.value&&f.elements.youtube&&!f.elements.youtube.value){
-        f.elements.youtube.value=`https://youtu.be/${src.value}`;
-      }else if(src.kind==="pdf"&&src.value&&f.elements.pdfUrl&&!f.elements.pdfUrl.value){
-        f.elements.pdfUrl.value=src.value;
+      if(!f.isConnected)return;
+      if(!src||!src.value){
+        if(st)st.textContent="لا يوجد رابط محفوظ لهذا الدرس بعد — أدخل الرابط الجديد واضغط حفظ التعديلات.";
+        return;
       }
-      if(f.elements.kind.value==="keep")previewMedia(f);
-    }).catch(()=>{});
+      if(st)st.textContent="تم تحميل الرابط الحالي — يمكنك تعديله مباشرة ثم الضغط على حفظ التعديلات.";
+      f._existingSource=src;
+      if(src.kind==="youtube"&&f.elements.youtube){
+        f.elements.youtube.value=`https://youtu.be/${src.value}`;
+        if(!f._userPickedKind)f.elements.kind.value="youtube";
+      }else if(src.kind==="storage"&&f.elements.videoUrl){
+        f.elements.videoUrl.value=src.value;
+        if(!f._userPickedKind)f.elements.kind.value="storage_url";
+      }else if(src.kind==="pdf"&&f.elements.pdfUrl){
+        f.elements.pdfUrl.value=src.value;
+        if(!f._userPickedKind)f.elements.kind.value="pdf_url";
+      }
+      previewMedia(f);
+    }).catch((err)=>{
+      console.warn("readLesson in mediaForm failed:",err);
+      if(f.isConnected&&st)st.textContent="تعذّر جلب الرابط الحالي — يمكنك إدخال الرابط الجديد مباشرة وحفظ التعديلات.";
+    });
   }
 }
 function cycleCoverPalette(form){
@@ -747,7 +768,7 @@ function cycleCoverPalette(form){
 }
 async function previewMedia(form){
   if(!form)return;
-  const {kind,youtube,pdfUrl,mediaFile}=form.elements;
+  const {kind,youtube,videoUrl,pdfUrl,mediaFile}=form.elements;
   const area=form.querySelector(".media-preview");
   const hint=form.querySelector(".file-hint");
   const paletteRow=form.querySelector(".thumb-actions");
@@ -778,6 +799,7 @@ async function previewMedia(form){
   }
   if(kind.value==="keep"){
     if(youtube)youtube.parentElement.hidden=true;
+    if(videoUrl)videoUrl.parentElement.hidden=true;
     if(pdfUrl)pdfUrl.parentElement.hidden=true;
     if(mediaFile)mediaFile.parentElement.hidden=true;
     const src=form._existingSource;
@@ -785,9 +807,11 @@ async function previewMedia(form){
     return;
   }
   const isYt=kind.value==="youtube";
+  const isVidUrl=kind.value==="storage_url";
   const isPdfUrl=kind.value==="pdf_url";
   const isFile=kind.value==="storage"||kind.value==="pdf";
   if(youtube){youtube.parentElement.hidden=!isYt;youtube.disabled=!isYt}
+  if(videoUrl){videoUrl.parentElement.hidden=!isVidUrl;videoUrl.disabled=!isVidUrl}
   if(pdfUrl){pdfUrl.parentElement.hidden=!isPdfUrl;pdfUrl.disabled=!isPdfUrl}
   if(mediaFile){
     mediaFile.parentElement.hidden=!isFile;mediaFile.disabled=!isFile;
@@ -802,6 +826,12 @@ async function previewMedia(form){
   if(isYt){
     const key=youtubeId(youtube.value);
     area.innerHTML=key?mediaPlayer({kind:"youtube",value:key}):"أدخل رابط فيديو يوتيوب صالح";
+    return;
+  }
+  if(isVidUrl){
+    const u=String(videoUrl?.value||"").trim();
+    const ok=/^https:\/\/(firebasestorage\.googleapis\.com\/v0\/b\/frame-edu-42b9d\.firebasestorage\.app\/o\/videos%2F|res\.cloudinary\.com\/p62r4twp\/video\/upload\/)/.test(u);
+    area.innerHTML=ok?mediaPlayer({kind:"storage",value:u}):"أدخل رابط فيديو مباشر من Cloudinary أو Firebase Storage";
     return;
   }
   if(isPdfUrl){
@@ -826,7 +856,7 @@ async function publishMedia(form){
   const mode=form.elements.kind.value;
   const img=mode==="cover"||mode==="cover_yt"||mode==="cover_auto";
   if(!hasPermission(img?"manageCourses":"manageLessons"))return;
-  const {mediaFile,youtube,pdfUrl,lessonTitle}=form.elements;
+  const {mediaFile,youtube,videoUrl,pdfUrl,lessonTitle}=form.elements;
   const cid=form.dataset.id,lesson=course(cid).lessons[Number(form.dataset.index)];
   const state=form.querySelector("[role=status]"),group=form.querySelector("fieldset");
   const title=lessonTitle?.value.trim();
@@ -860,6 +890,13 @@ async function publishMedia(form){
     }else if(mode==="youtube"){
       value=youtubeId(youtube.value);
       if(!value){state.textContent="رابط يوتيوب غير صالح";return}
+    }else if(mode==="storage_url"){
+      const u=String(videoUrl?.value||"").trim();
+      if(!/^https:\/\/(firebasestorage\.googleapis\.com\/v0\/b\/frame-edu-42b9d\.firebasestorage\.app\/o\/videos%2F|res\.cloudinary\.com\/p62r4twp\/video\/upload\/)/.test(u)){
+        state.textContent="أدخل رابط فيديو مباشر صالح من Cloudinary أو Firebase Storage";return;
+      }
+      value=u;
+      storeKind="storage";
     }else if(mode==="pdf_url"){
       value=safePdfUrl(pdfUrl.value);
       if(!value){state.textContent="أدخل رابط PDF صالح يبدأ بـ https://";return}
@@ -921,6 +958,14 @@ function openTeacherContent(tid,sec="lessons"){
   selectedAdminTeacherId=String(tid||"");
   adminSec=sec;
   render();
+}
+function openCourseLessons(cid){
+  const c=course(cid);
+  adminTeacherFilter=c?String(c.teacherId||""):"";
+  selectedAdminTeacherId=adminTeacherFilter;
+  adminSec="lessons";
+  render();
+  setTimeout(()=>{const el=document.querySelector(`section[data-id="${CSS.escape?CSS.escape(String(cid)):String(cid)}"]`);if(el)el.scrollIntoView({behavior:"smooth",block:"center"})},60);
 }
 function setAdminTeacherFilter(tid){
   adminTeacherFilter=String(tid||"");
@@ -1037,14 +1082,15 @@ function lessonManager(fixedTeacherId=""){
       <div>
         <h3 style="margin:0 0 4px">${esc(c.title)}</h3>
         <div class="badges">
-          ${tObj?`<span class="badge">${esc(tObj.name)}</span>`:""}
+          ${tObj?`<button type="button" class="badge" style="cursor:pointer;border:1.5px solid var(--stroke)" title="فتح صفحة المدرس" onclick="openAdminTeacherPage('${esc(tObj.id)}')">${esc(tObj.name)} ↗</button>`:""}
           <span class="badge">${esc(c.grade||"")}</span>
           <span class="badge grn">${lessons.length} درس</span>
           <span class="badge">${c.price?esc(c.price)+" جنيه":"مجاني"}</span>
         </div>
       </div>
       <div class="card-actions" style="margin:0">
-        <button type="button" class="btn ghost sm" onclick="editCourse('${esc(c.id)}','${esc(fixedTeacherId)}')">تعديل الكورس</button>
+        <button type="button" class="btn ghost sm" onclick="go('course','${esc(c.id)}')">عرض الكورس ↗</button>
+        <button type="button" class="btn ghost sm" onclick="editCourse('${esc(c.id)}','${esc(guard("admin")?"":fixedTeacherId)}')">تعديل الكورس</button>
         <button type="button" class="btn sm" onclick="mediaForm('${esc(c.id)}',-1,true)">تعديل الغلاف</button>
         <button type="button" class="btn green sm" onclick="mediaForm('${esc(c.id)}')">+ إضافة درس (فيديو / PDF)</button>
         <button type="button" class="btn red sm" onclick="confirmDeleteCourse('${esc(c.id)}')">حذف الكورس</button>
@@ -1055,7 +1101,7 @@ function lessonManager(fixedTeacherId=""){
       <div class="lesson-row-actions">
         <button type="button" class="btn ghost sm lesson-move-btn" title="لأعلى" aria-label="نقل لأعلى" ${i===0?"disabled":""} onclick="moveLesson('${esc(c.id)}',${i},-1)">▲</button>
         <button type="button" class="btn ghost sm lesson-move-btn" title="لأسفل" aria-label="نقل لأسفل" ${i===lessons.length-1?"disabled":""} onclick="moveLesson('${esc(c.id)}',${i},1)">▼</button>
-        <button type="button" class="btn ghost sm" onclick="mediaForm('${esc(c.id)}',${i})">تعديل</button>
+        <button type="button" class="btn ghost sm" onclick="mediaForm('${esc(c.id)}',${i})">تعديل / الرابط</button>
         ${(l.video||l.pdf)?`<button type="button" class="btn sm" onclick="playLesson('${esc(c.id)}',${i})">${l.pdf?"فتح PDF":"مشاهدة"}</button>`:""}
         <button type="button" class="btn red sm" onclick="confirmDeleteLesson('${esc(c.id)}',${i})">حذف</button>
       </div>
@@ -1308,10 +1354,6 @@ async function sendRequest(form){
     if(status)status.textContent="يرجى إدخال رقم المرجع / العملية أو رفع صورة الإيصال على الأقل.";
     return;
   }
-  if(session.auth!=="google"&&!(window.FRAME_FB?.user?.emailVerified??session.emailVerified)){
-    if(status)status.innerHTML='فعّل بريدك الإلكتروني أولاً قبل إرسال إثبات الدفع، ثم حاول مرة أخرى. <button type="button" class="btn sm" onclick="resendVerifyAction()">إعادة إرسال رسالة التفعيل</button>';
-    return;
-  }
   if(!preview&&!isCloudUser()){if(status)status.textContent="سجّل دخولك أولاً.";return}
   checkoutState.submitting=true;
   if(btn){btn.disabled=true;btn.textContent="جاري الإرسال…"}
@@ -1354,17 +1396,59 @@ async function sendRequest(form){
     toast("تم إرسال الطلب للمراجعة");
   }catch(e){
     const msg=String(e?.message||"");
-    if(status)status.innerHTML=(msg&&!msg.startsWith("{")?esc(msg):"تعذّر إرسال إثبات الدفع — فعّل بريدك الإلكتروني أولاً ثم حاول مرة أخرى")+' <button type="button" class="btn sm" onclick="resendVerifyAction()">إعادة إرسال رسالة التفعيل</button>';
+    if(status)status.textContent=msg&&!msg.startsWith("{")?msg:"تعذّر إرسال إثبات الدفع — تحقق من الاتصال أو قواعد الأمان";
   }finally{
     checkoutState.submitting=false;
     if(btn){btn.disabled=false;btn.textContent="إرسال إثبات الدفع للمراجعة"}
   }
 }
+function formatPayDate(ts){
+  if(!ts)return"";
+  try{
+    const d=typeof ts.toDate==="function"?ts.toDate():typeof ts.seconds==="number"?new Date(ts.seconds*1000):new Date(ts);
+    if(Number.isNaN(d.getTime()))return"";
+    return d.toLocaleString("ar-EG",{year:"numeric",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+  }catch{return""}
+}
+function getStudentEnrolledCourses(studentId){
+  const sid=String(studentId||"");
+  const seen=new Set();
+  return (DB.enrollments||[])
+    .filter(e=>String(e.studentId)===sid)
+    .map(e=>course(e.courseId))
+    .filter(c=>{if(!c||seen.has(String(c.id)))return false;seen.add(String(c.id));return true});
+}
 function openReceiptModal(reqId){
   const r=(DB.requests||[]).find(x=>String(x.id)===String(reqId));
   const src=safeReceiptSrc(r?.receiptUrl);
   if(!src){toast("لا توجد صورة إيصال صالحة");return}
-  modal(`<div class="pay-card"><h3>معاينة إيصال التحويل</h3><div class="receipt-full-box"><img src="${esc(src)}" alt="إيصال التحويل"></div><p class="muted" style="margin:8px 0">${esc(r.studentName||"")} · ${esc(course(r.courseId)?.title||"")} · مرجع: <span dir="ltr" class="mono">${esc(r.paymentReference||r.reference||"—")}</span>${r.senderPhone?` · محوّل من: <span dir="ltr" class="mono">${esc(r.senderPhone)}</span>`:""}</p><button type="button" class="btn ghost" onclick="closeModal()">إغلاق</button></div>`);
+  const cObj=course(r.courseId);
+  const stObj=(DB.students||[]).find(s=>String(s.id)===String(r.studentId))||(DB.members||[]).find(s=>String(s.id)===String(r.studentId));
+  const refVal=r.paymentReference||r.reference||"";
+  const mMeta=r.paymentMethod&&PAY_METHOD_META[r.paymentMethod]?PAY_METHOD_META[r.paymentMethod]:null;
+  const dateStr=formatPayDate(r.createdAt);
+  modal(`<div class="pay-card">
+    <h3>معاينة إيصال التحويل</h3>
+    <div class="receipt-full-box"><img src="${esc(src)}" alt="إيصال التحويل"></div>
+    <div class="enroll-detail-grid" style="margin:10px 0">
+      <div><small>الطالب</small><b>${esc(r.studentName||stObj?.name||"—")}${stObj?.grade?` · ${esc(stObj.grade)}`:""}</b></div>
+      <div><small>الكورس</small><b>${esc(cObj?.title||"كورس محذوف")}</b></div>
+      <div><small>الطريقة والمبلغ</small><b>${esc(mMeta?.label||"طلب مباشر")} · ${esc(r.amount!=null?r.amount:(cObj?.price||0))} جنيه</b></div>
+      <div><small>التواصل</small><b dir="ltr">${esc(r.contact||"—")}</b></div>
+      <div><small>كود الدفع / المرجع</small><b dir="ltr" class="mono">${esc(refVal||"—")}</b></div>
+      <div><small>المحوّل منه</small><b dir="ltr" class="mono">${esc(r.senderPhone||"—")}</b></div>
+      ${dateStr?`<div><small>التاريخ</small><b>${esc(dateStr)}</b></div>`:""}
+    </div>
+    <button type="button" class="btn ghost" onclick="closeModal()">إغلاق</button>
+  </div>`);
+}
+function filterPayCards(val){
+  paySearch=String(val||"");
+  const q=paySearch.trim().toLowerCase();
+  document.querySelectorAll(".pay-req-card,.enroll-row-item").forEach(el=>{
+    const hay=(el.dataset.search||el.textContent||"").toLowerCase();
+    el.style.display=!q||hay.includes(q)?"":"none";
+  });
 }
 function pendingPanel(){
   const all=DB.requests||[];
@@ -1376,6 +1460,7 @@ function pendingPanel(){
     all:all.length
   };
   const items=payFilter==="all"?all:all.filter(r=>normStatus(r)===payFilter);
+  const q=paySearch.trim().toLowerCase();
   const tabs=[["pending_verification",`بانتظار المراجعة (${counts.pending_verification})`],["paid",`مؤكّد (${counts.paid})`],["rejected",`مرفوض (${counts.rejected})`],["all",`الكل (${counts.all})`]];
   return `<div class="panel">
     <div class="pay-admin-head">
@@ -1388,26 +1473,44 @@ function pendingPanel(){
     <div class="pay-filter-tabs">
       ${tabs.map(([k,lbl])=>`<button type="button" class="thumb-mode-btn ${payFilter===k?"on":""}" onclick="payFilter='${k}';render()">${lbl}</button>`).join("")}
     </div>
+    <div class="filters pay-search-bar"><input type="search" value="${esc(paySearch)}" placeholder="ابحث باسم الطالب، رقم الموبايل، كود الدفع، UID، أو اسم الكورس…" oninput="filterPayCards(this.value)"></div>
     ${items.length?items.map(r=>{
       const st=normStatus(r);
       const stMeta=PAY_STATUS_META[st]||PAY_STATUS_META.pending_verification;
       const mMeta=r.paymentMethod&&PAY_METHOD_META[r.paymentMethod]?PAY_METHOD_META[r.paymentMethod]:null;
       const refVal=r.paymentReference||r.reference||"";
       const imgSrc=safeReceiptSrc(r.receiptUrl);
-      const amount=r.amount!=null?r.amount:(course(r.courseId)?.price||0);
-      return `<div class="pay-req-card" data-id="${esc(r.id)}">
+      const cObj=course(r.courseId);
+      const tObj=cObj?teacher(cObj.teacherId):null;
+      const stObj=(DB.students||[]).find(s=>String(s.id)===String(r.studentId))||(DB.members||[]).find(s=>String(s.id)===String(r.studentId));
+      const enrolledCourses=getStudentEnrolledCourses(r.studentId);
+      const orderCode=String(r.studentId||"u").slice(0,5)+"-"+String(r.courseId||"c").slice(-6);
+      const amount=r.amount!=null?r.amount:(cObj?.price||0);
+      const dateStr=formatPayDate(r.createdAt);
+      const searchBlob=[r.studentName,stObj?.name,stObj?.grade,r.studentId,r.contact,r.senderPhone,refVal,orderCode,cObj?.title,tObj?.name,mMeta?.label,...enrolledCourses.map(ec=>ec.title)].filter(Boolean).join(" ").toLowerCase();
+      return `<div class="pay-req-card" data-id="${esc(r.id)}" data-search="${esc(searchBlob)}" style="${q&&!searchBlob.includes(q)?"display:none":""}">
         <div class="pay-req-main">
-          <div class="badges" style="margin-bottom:6px">
+          <div class="badges" style="margin-bottom:8px">
             ${mMeta?`<span class="badge ${mMeta.cls}">${esc(mMeta.label)}</span>`:`<span class="badge">طلب مباشر</span>`}
             <span class="badge ${stMeta.cls}">${esc(stMeta.label)}</span>
             <span class="badge grn">${esc(amount)} جنيه</span>
+            <span class="badge mono" dir="ltr">#${esc(orderCode)}</span>
+            ${dateStr?`<span class="badge">${esc(dateStr)}</span>`:""}
           </div>
-          <b>${esc(r.studentName)} · ${esc(course(r.courseId)?.title||"كورس محذوف")}</b>
-          <p class="muted" style="margin:4px 0">التواصل: <span dir="ltr">${esc(r.contact||"—")}</span></p>
-          <p style="margin:4px 0">رقم المرجع: <span dir="ltr" class="mono"><b>${esc(refVal||"غير مسجل")}</b></span> ${refVal?`<button type="button" class="btn ghost sm" onclick="copyPayValue('${esc(refVal)}',this)">نسخ</button>`:""}</p>
-          ${r.senderPhone?`<p style="margin:4px 0">رقم الموبايل المحوّل منه: <span dir="ltr" class="mono"><b>${esc(r.senderPhone)}</b></span> <button type="button" class="btn ghost sm" onclick="copyPayValue('${esc(r.senderPhone)}',this)">نسخ</button></p>`:""}
-          ${r.reviewNote?`<p class="muted" style="margin:4px 0">ملاحظة المراجعة: ${esc(r.reviewNote)}</p>`:""}
-          ${st==="pending_verification"?`<div class="card-actions" style="margin-top:8px">
+          <div class="enroll-detail-grid">
+            <div><small>الطالب</small><b>${esc(r.studentName||stObj?.name||"—")}</b>${stObj?.grade?`<span class="muted"> · ${esc(stObj.grade)}</span>`:""}${stObj?.status?` <span class="badge">${esc(stObj.status)}</span>`:""}</div>
+            <div><small>الكورس المطلوب</small><b>${esc(cObj?.title||"كورس محذوف")}</b>${tObj?`<span class="muted"> — ${esc(tObj.name)}</span>`:""} ${cObj?`<button type="button" class="btn ghost sm" onclick="go('course','${esc(cObj.id)}')">عرض ↗</button>`:""}</div>
+            <div><small>التواصل</small><span dir="ltr"><b>${esc(r.contact||"—")}</b></span> ${r.contact?`<button type="button" class="btn ghost sm" onclick="copyPayValue('${esc(r.contact)}',this)">نسخ</button>`:""}</div>
+            <div><small>رقم الموبايل المحوّل منه</small><span dir="ltr" class="mono"><b>${esc(r.senderPhone||"غير مسجل")}</b></span> ${r.senderPhone?`<button type="button" class="btn ghost sm" onclick="copyPayValue('${esc(r.senderPhone)}',this)">نسخ</button>`:""}</div>
+            <div><small>كود الدفع / المرجع</small><span dir="ltr" class="mono"><b>${esc(refVal||"غير مسجل")}</b></span> ${refVal?`<button type="button" class="btn ghost sm" onclick="copyPayValue('${esc(refVal)}',this)">نسخ</button>`:""}</div>
+            <div><small>UID الطالب</small><code dir="ltr">${esc(r.studentId||"—")}</code> ${r.studentId?`<button type="button" class="btn ghost sm" onclick="copyPayValue('${esc(r.studentId)}',this)">نسخ</button>`:""}</div>
+          </div>
+          <div class="enroll-courses-list">
+            <small>الكورسات المشترك فيها الطالب (${enrolledCourses.length}):</small>
+            <div class="badges">${enrolledCourses.length?enrolledCourses.map(ec=>`<button type="button" class="badge grn enroll-course-chip" onclick="go('course','${esc(ec.id)}')">${esc(ec.title)}</button>`).join(""):`<span class="muted">لا يوجد اشتراكات مفعّلة بعد</span>`}</div>
+          </div>
+          ${r.reviewNote?`<p class="muted" style="margin:6px 0 0">ملاحظة المراجعة: ${esc(r.reviewNote)}</p>`:""}
+          ${st==="pending_verification"?`<div class="card-actions" style="margin-top:10px">
             <button type="button" class="btn green sm" onclick="openReviewModal('${esc(r.id)}',true)">تأكيد الدفع وتفعيل</button>
             <button type="button" class="btn red sm" onclick="openReviewModal('${esc(r.id)}',false)">رفض</button>
           </div>`:""}
@@ -1415,6 +1518,64 @@ function pendingPanel(){
         ${imgSrc?`<button type="button" class="pay-req-thumb" onclick="openReceiptModal('${esc(r.id)}')" title="معاينة الإيصال"><img src="${esc(imgSrc)}" alt="إيصال التحويل"><span>معاينة الإيصال</span></button>`:`<div class="pay-req-noimg">بدون صورة إيصال</div>`}
       </div>`;
     }).join(""):`<p class="muted" style="padding:12px 0">لا توجد طلبات ضمن هذا التصنيف حالياً.</p>`}
+  </div>`;
+}
+function renderEnrollmentsPanel(){
+  const enList=DB.enrollments||[];
+  const reqs=DB.requests||[];
+  const q=paySearch.trim().toLowerCase();
+  const rows=enList.map(e=>{
+    const stObj=(DB.students||[]).find(s=>String(s.id)===String(e.studentId))||(DB.members||[]).find(s=>String(s.id)===String(e.studentId));
+    const cObj=course(e.courseId);
+    const tObj=cObj?teacher(cObj.teacherId):null;
+    const req=reqs.find(r=>String(r.studentId)===String(e.studentId)&&String(r.courseId)===String(e.courseId));
+    const refVal=req?(req.paymentReference||req.reference||""):"";
+    const imgSrc=req?safeReceiptSrc(req.receiptUrl):"";
+    const mMeta=req&&req.paymentMethod&&PAY_METHOD_META[req.paymentMethod]?PAY_METHOD_META[req.paymentMethod]:null;
+    const allCourses=getStudentEnrolledCourses(e.studentId);
+    const orderCode=String(e.studentId||"u").slice(0,5)+"-"+String(e.courseId||"c").slice(-6);
+    const dateStr=formatPayDate(e.createdAt);
+    const searchBlob=[e.studentName,stObj?.name,stObj?.grade,e.studentId,req?.contact,req?.senderPhone,refVal,orderCode,cObj?.title,tObj?.name,mMeta?.label,...allCourses.map(ec=>ec.title)].filter(Boolean).join(" ").toLowerCase();
+    return `<tr class="enroll-row-item" data-search="${esc(searchBlob)}" style="${q&&!searchBlob.includes(q)?"display:none":""}">
+      <td>
+        <b>${esc(e.studentName||stObj?.name||"—")}</b>
+        ${stObj?.grade?`<div><small class="muted">${esc(stObj.grade)}</small></div>`:""}
+        <div><code dir="ltr" class="enroll-uid">${esc(e.studentId||"—")}</code></div>
+      </td>
+      <td>
+        ${req?.contact?`<div dir="ltr">${esc(req.contact)}</div>`:`<div class="muted">—</div>`}
+        ${req?.senderPhone?`<div><small class="muted">محوّل من:</small> <span dir="ltr" class="mono"><b>${esc(req.senderPhone)}</b></span> <button type="button" class="btn ghost sm" onclick="copyPayValue('${esc(req.senderPhone)}',this)">نسخ</button></div>`:""}
+      </td>
+      <td>
+        <b>${esc(cObj?.title||"كورس محذوف")}</b>
+        ${tObj?`<div><small class="muted">${esc(tObj.name)}</small></div>`:""}
+        <div><small class="badge">${cObj?.price?esc(cObj.price)+" جنيه":"مجاني"}</small></div>
+      </td>
+      <td>
+        ${mMeta?`<span class="badge ${mMeta.cls}">${esc(mMeta.label)}</span>`:`<span class="badge">${cObj?.price?"يدوي / مباشر":"مجاني"}</span>`}
+        <div style="margin-top:4px"><small class="muted">كود:</small> <span dir="ltr" class="mono"><b>${esc(refVal||"—")}</b></span> ${refVal?`<button type="button" class="btn ghost sm" onclick="copyPayValue('${esc(refVal)}',this)">نسخ</button>`:""}</div>
+        <div><small class="mono muted" dir="ltr">#${esc(orderCode)}</small></div>
+      </td>
+      <td>
+        ${imgSrc?`<button type="button" class="enroll-mini-thumb" onclick="openReceiptModal('${esc(req.id)}')" title="معاينة الإيصال"><img src="${esc(imgSrc)}" alt="إيصال الدفع"></button>`:`<span class="muted">بدون صورة</span>`}
+      </td>
+      <td>
+        <div class="badges">${allCourses.map(ec=>`<button type="button" class="badge grn enroll-course-chip" onclick="go('course','${esc(ec.id)}')">${esc(ec.title)}</button>`).join("")||`<span class="muted">—</span>`}</div>
+      </td>
+      <td>
+        ${dateStr?`<div><small class="muted">${esc(dateStr)}</small></div>`:""}
+        <button type="button" class="btn red sm" onclick="confirmDelItem('enrollments','${esc(e.id)}')">حذف</button>
+      </td>
+    </tr>`;
+  }).join("");
+  return `<div class="panel">
+    <div class="pay-admin-head">
+      <h2>الاشتراكات المفعّلة (${enList.length})</h2>
+    </div>
+    <div class="tbl"><table>
+      <thead><tr><th>الطالب</th><th>التواصل / المحوّل منه</th><th>الكورس</th><th>طريقة الدفع وكود المرجع</th><th>السكرين</th><th>كل كورسات الطالب</th><th>إجراءات</th></tr></thead>
+      <tbody>${rows||`<tr><td colspan="7" class="muted">لا توجد اشتراكات مفعّلة بعد.</td></tr>`}</tbody>
+    </table></div>
   </div>`;
 }
 function openReviewModal(id,approve){
@@ -1893,12 +2054,35 @@ if(courseTab==="about"&&!preview){
 if(courseTab==="about"&&preview)body=c.lessons.map((l,i)=>`<div class="lesson"><b>${esc(l.title)}</b><div class="parts">${l.parts.map(p=>`<button class="btn ghost sm" onclick="lessonPart('${esc(c.id)}',${i},'${esc(p)}')">${esc(p)}</button>`).join("")}</div></div>`).join("");
 if(courseTab==="forum")body=DB.forum.filter(f=>f.courseId==id).map(f=>`<div class="lesson"><b>${esc(f.author)}</b><p>${esc(f.text)}</p>${f.reply?`<p>↩ ${esc(f.reply)}</p>`:""}</div>`).join("")+`<textarea id="fq" placeholder="اكتب سؤالك..."></textarea><br><button class="btn sm" onclick="askForum('${esc(id)}')">انشر السؤال</button>`;
 if(courseTab==="live")body=DB.sessions.filter(s=>s.courseId==id).map(s=>`<div class="lesson"><b>${esc(s.title)}</b><div>${esc(s.when)}</div><button class="btn sm" onclick="toast('الجلسة التجريبية هتبدأ في موعدها')">انضم للجلسة</button></div>`).join("")||"<p>لا توجد جلسات مباشرة مجدولة.</p>";
+const courseAssess=(DB.assessments||[]).filter(a=>String(a.courseId)===String(id));
+if(courseTab==="exams"){
+  body=courseAssess.length?courseAssess.map(a=>{
+    const safeLink=a.link&&/^https?:\/\//i.test(a.link)?a.link:"";
+    const qCnt=Array.isArray(a.questions)?a.questions.length:0;
+    return `<div class="assess-card">
+      <div class="assess-card-head">
+        <h3>${esc(a.title)}</h3>
+        <div class="badges">
+          <span class="badge ${a.type==="امتحان"?"red":"grn"}">${esc(a.type)}</span>
+          <span class="badge">${esc(a.totalPoints||0)} درجة</span>
+          ${qCnt?`<span class="badge">${qCnt} سؤال</span>`:""}
+          ${a.dueDate?`<span class="badge">الموعد: ${esc(a.dueDate)}</span>`:""}
+        </div>
+      </div>
+      ${a.description?`<p class="muted" style="margin:0">${esc(a.description)}</p>`:""}
+      <div class="card-actions">
+        ${(enrolled||preview)?`<button type="button" class="btn green sm" onclick="openAssessmentModal('${esc(a.id)}')">${a.type==="امتحان"?"بدء الامتحان":"حل / تسليم الواجب"}</button>`:`<span class="muted">اشترك في الكورس لفتح ${esc(a.type)}</span>`}
+        ${safeLink&&(enrolled||preview)?`<a class="btn ghost sm" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">فتح الرابط ↗</a>`:""}
+      </div>
+    </div>`;
+  }).join(""):"<p>لا توجد واجبات أو امتحانات مضافة لهذا الكورس بعد.</p>";
+}
 return `<div class="wrap"><div class="panel"><div class="cover ${coverTone(c.id)}">${coverArt(c)}<span class="cover-sub">${esc(c.subject)}</span></div><h1>${esc(c.title)}</h1>
 ${c.mandatory?'<span class="badge red">إلزامي — متابعة بمواعيد</span>':'<span class="badge grn">مرن — ذاكر براحتك</span>'}<span class="badge">${esc(c.grade)}</span>
 <p>${esc(c.desc)}</p><p>المدرس: ${t?`<a href="#" onclick="go('teacher','${esc(t.id)}');return false">${esc(t.name)}</a>`:"—"} ${esc([c.start,c.end].filter(Boolean).join(" ← "))}</p>
 <div class="price">${c.price?c.price+" جنيه":"مجاني"}</div>
 ${enrolled?'<span class="badge grn">مشترك</span>':`<button class="btn green" onclick="subscribe('${esc(c.id)}')">${c.price?"اشترك الآن":"اشترك ببلاش"}</button>`}</div>
-<div class="tabs">${[["about","عن الكورس"],["forum","المنتدى"],["live","الجلسات المباشرة"]].filter(x=>preview||x[0]!=="live").map(x=>`<button class="tab ${courseTab===x[0]?"on":""}" onclick="courseTab='${x[0]}';render()">${x[1]}</button>`).join("")}</div>${body}</div>`}
+<div class="tabs">${[["about","عن الكورس"],...(courseAssess.length||preview?[["exams","الواجبات والامتحانات"]]:[]),["forum","المنتدى"],["live","الجلسات المباشرة"]].filter(x=>preview||x[0]!=="live").map(x=>`<button class="tab ${courseTab===x[0]?"on":""}" onclick="courseTab='${x[0]}';render()">${x[1]}</button>`).join("")}</div>${body}</div>`}
 function lessonPart(cid,li,part){const c=course(cid),l=c.lessons[li];
 if(part==="امتحان"){modal(`<h3>امتحان: ${esc(l.title)}</h3>${[1,2,3,4].map(n=>`<p>${n}. سؤال تجريبي رقم ${n}؟</p><label><input type="radio" name="q${n}" value="1"> إجابة صحيحة</label><label><input type="radio" name="q${n}" value="0"> إجابة خاطئة</label>`).join("")}<br><button class="btn green" onclick="submitExam('${esc(cid)}')">سلّم الامتحان</button>`);return}
 if(part==="تسليم واجب"){modal(`<h3>واجب: ${esc(l.title)}</h3><textarea id="hw" placeholder="اكتب إجابتك..."></textarea><br><button class="btn green" onclick="submitHw('${esc(cid)}')">سلّم الواجب</button>`);return}
@@ -2007,7 +2191,7 @@ const s=isG?{id:session.id,name:(window.FRAME_FB.profile&&window.FRAME_FB.profil
 if(!s)return loginPage();
 const my=DB.enrollments.filter(e=>e.studentId==s.id).map(e=>course(e.courseId)).filter(Boolean);
 const unverified=isG&&window.FRAME_FB.user&&!window.FRAME_FB.user.emailVerified;
-const verifyBox=unverified?`<div class="verify-banner"><span>⚠ يرجى تفعيل بريدك الإلكتروني (${esc(session.email||"")}) لتتمكن من الاشتراك وحفظ البيانات.</span><span class="card-actions"><button class="btn sm" onclick="resendVerifyAction()">إعادة إرسال الرابط</button><button class="btn green sm" onclick="checkVerifiedAction()">تحققت — تحديث</button></span></div>`:"";
+const verifyBox=unverified?`<div class="verify-banner"><span>⚠ يرجى تفعيل بريدك الإلكتروني (${esc(session.email||"")}) لحفظ تعديلات ملفك الشخصي وحماية حسابك.</span><span class="card-actions"><button class="btn sm" onclick="resendVerifyAction()">إعادة إرسال الرابط</button><button class="btn green sm" onclick="checkVerifiedAction()">تحققت — تحديث</button></span></div>`:"";
 return `<div class="wrap"><h1>أهلًا ${esc(s.name)}</h1><p><span class="badge">${esc(s.grade)}</span> <span class="badge grn">${s.points||0} نقطة</span>${isG?` <span class="badge">${unverified?"بانتظار التفعيل":"حساب مفعّل"}</span>`:""}</p>${verifyBox}
 <div class="panel editor-form"><h3>تعديل بياناتي</h3><div class="form-grid"><div><label>الاسم</label><input id="spName" value="${esc(s.name)}"></div><div><label>الصف الدراسي</label><select id="spGrade">${GRADES.map(g=>`<option ${s.grade===g?"selected":""}>${g}</option>`).join("")}</select></div></div><br><button class="btn green sm" onclick="saveOwnStudentProfile()">حفظ البيانات</button></div>
 ${(DB.requests||[]).filter(r=>String(r.studentId)===String(s.id)).map(r=>{
@@ -2016,7 +2200,9 @@ ${(DB.requests||[]).filter(r=>String(r.studentId)===String(s.id)).map(r=>{
   const mMeta=r.paymentMethod&&PAY_METHOD_META[r.paymentMethod]?PAY_METHOD_META[r.paymentMethod]:null;
   const cObj=course(r.courseId);
   return `<div class="lesson pay-student-row"><div><b>طلب اشتراك: ${esc(cObj?.title||"كورس")}</b><div class="badges" style="margin-top:4px">${mMeta?`<span class="badge ${mMeta.cls}">${esc(mMeta.label)}</span>`:""}<span class="badge ${stMeta.cls}">${esc(stMeta.label)}</span>${(r.paymentReference||r.reference)?`<span class="badge mono" dir="ltr">${esc(r.paymentReference||r.reference)}</span>`:""}${r.senderPhone?`<span class="badge mono" dir="ltr">${esc(r.senderPhone)}</span>`:""}</div>${r.reviewNote?`<small class="muted" style="display:block;margin-top:4px">${esc(r.reviewNote)}</small>`:""}</div>${st==="rejected"&&cObj?`<button type="button" class="btn sm" onclick="requestAccess(course('${esc(cObj.id)}'))">إعادة إرسال الإثبات</button>`:""}</div>`;
-}).join("")}<h2 class="sec">كورساتي</h2>${isG?`<button class="btn ghost sm" onclick="syncRoleFromCloud()">تحديث الاشتراكات</button>`:""}<div class="grid">${my.map(courseCard).join("")||"<p>لسه مشتركتش في كورسات.</p>"}</div>
+}).join("")}
+${(DB.support||[]).filter(t=>String(t.ownerUid)===String(s.id)).length?`<h2 class="sec">تذاكر الدعم والردود</h2>${(DB.support||[]).filter(t=>String(t.ownerUid)===String(s.id)).map(t=>`<div class="lesson pay-student-row"><div style="width:100%"><div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px"><b>${esc(t.category||"دعم")}: ${esc(String(t.text||"").slice(0,90))}${String(t.text||"").length>90?"…":""}</b><span class="badge ${t.status==="مغلقة"?"grn":""}">${esc(t.status||"مفتوحة")}</span></div>${t.reply?`<p style="margin:6px 0 0;padding:8px 10px;border-radius:10px;background:var(--soft);border:1px solid var(--stroke)"><b>رد الإدارة:</b> ${esc(t.reply)}</p>`:`<small class="muted" style="display:block;margin-top:4px">بانتظار رد الدعم…</small>`}</div></div>`).join("")}`:""}
+<h2 class="sec">كورساتي</h2>${isG?`<button class="btn ghost sm" onclick="syncRoleFromCloud()">تحديث الاشتراكات</button>`:""}<div class="grid">${my.map(courseCard).join("")||"<p>لسه مشتركتش في كورسات.</p>"}</div>
 <h2 class="sec">نتائجي</h2><div class="panel tbl"><table><tr><th>النوع</th><th>العنوان</th><th>النتيجة</th></tr>${DB.results.filter(r=>r.studentId==s.id).map(r=>`<tr><td>${esc(r.type)}</td><td>${esc(r.title)}</td><td>${r.score==null?"قيد التصحيح":r.score+" / "+r.total}</td></tr>`).join("")}</table></div></div>`}
 function modal(html){$("#modal").innerHTML=`<div class="overlay" onclick="if(event.target===this)closeModal()"><div class="modal-box">${html}</div></div>`}
 function closeModal(){const url=$("#modal form")?.objectUrl;if(url)URL.revokeObjectURL(url);if(checkoutState.previewUrl){try{URL.revokeObjectURL(checkoutState.previewUrl)}catch{}checkoutState.previewUrl="";checkoutState.file=null}$("#modal").innerHTML=""}
@@ -2034,6 +2220,193 @@ async function submitSupportForm(){
 function supportModal(){if(!preview&&!isCloudUser()){modal(googleAccount());return}modal(`<h3>تواصل مع الدعم</h3><label>الاسم</label><input id="sn"><label>رقم الموبايل أو البريد</label><input id="sc">
 <label>نوع المشكلة</label><select id="scat"><option>اشتراك</option><option>حساب</option><option>كورس</option><option>أخرى</option></select>
 <label>رسالتك</label><textarea id="st"></textarea>${isCloudUser()?"":`<p class="muted">لحفظ التذكرة في قاعدة البيانات سجّل دخولك بجوجل أولاً.</p>`}<br><button class="btn green" onclick="submitSupportForm()">إرسال</button>`)}
+
+let supportFilterStatus="",supportFilterQ="";
+function setSupportFilterStatus(v){supportFilterStatus=v;render()}
+function filterSupportTable(v){
+  supportFilterQ=v;
+  const wrap=document.getElementById("supportTableWrap");
+  if(!wrap){render();return}
+  wrap.innerHTML=renderSupportRowsHtml();
+}
+function renderSupportRowsHtml(){
+  const q=String(supportFilterQ||"").trim().toLowerCase();
+  const rows=(DB.support||[]).filter(t=>{
+    if(supportFilterStatus&&t.status!==supportFilterStatus)return false;
+    if(q){
+      const hay=[t.name,t.contact,t.category,t.text,t.reply,t.ownerUid].filter(Boolean).join(" ").toLowerCase();
+      if(!hay.includes(q))return false;
+    }
+    return true;
+  });
+  return `<div class="tbl"><table><thead><tr><th>الطالب</th><th>التواصل</th><th>النوع</th><th>الرسالة</th><th>رد الإدارة</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr>
+      <td><b>${esc(r.name||"—")}</b>${!preview&&r.ownerUid?`<br><code class="enroll-uid" dir="ltr">${esc(r.ownerUid)}</code>`:""}</td>
+      <td dir="ltr">${esc(r.contact||"—")}</td>
+      <td><span class="badge">${esc(r.category||"—")}</span></td>
+      <td style="min-width:170px">${esc(r.text||"—")}</td>
+      <td style="min-width:150px">${r.reply?esc(r.reply):`<span class="muted">لا يوجد رد بعد</span>`}</td>
+      <td><span class="badge ${r.status==="مغلقة"?"grn":""}">${esc(r.status||"مفتوحة")}</span></td>
+      <td>
+        <div class="card-actions" style="gap:4px">
+          <button type="button" class="btn green sm" onclick="replySupportModal('${esc(r.id)}')">${r.reply?"تعديل الرد":"رد"}</button>
+          <button type="button" class="btn sm" onclick="manualEnrollFromTicketModal('${esc(r.id)}')">+ إضافة لكورس</button>
+          <button type="button" class="btn ${r.status==="مفتوحة"?"ghost":"green"} sm" onclick="setStatus('support','${esc(r.id)}','${r.status==="مفتوحة"?"مغلقة":"مفتوحة"}')">${r.status==="مفتوحة"?"إغلاق":"إعادة فتح"}</button>
+          <button type="button" class="btn red sm" onclick="confirmDelItem('support','${esc(r.id)}')">حذف</button>
+        </div>
+      </td>
+    </tr>`).join("")||`<tr><td colspan="7" class="muted" style="text-align:center;padding:18px">لا توجد تذاكر دعم مطابقة.</td></tr>`}
+  </tbody></table></div>`;
+}
+function renderSupportTicketsAdmin(){
+  const all=DB.support||[];
+  const openCnt=all.filter(t=>t.status==="مفتوحة").length;
+  const closedCnt=all.filter(t=>t.status==="مغلقة").length;
+  return `<div class="panel">
+    <div class="sec-head">
+      <div>
+        <h2>تذاكر الدعم</h2>
+        <p class="sub">الرد على استفسارات الطلاب وإضافتهم يدوياً لأي كورس مباشرة من التذكرة.</p>
+      </div>
+      ${isCloudAdmin()?`<button type="button" class="btn ghost sm" onclick="syncRoleFromCloud()">تحديث التذاكر</button>`:""}
+    </div>
+    <div class="sub-tabs" role="tablist">
+      <button type="button" class="sub-tab ${supportFilterStatus===""?"on":""}" onclick="setSupportFilterStatus('')"><span>الكل</span><b>${all.length}</b></button>
+      <button type="button" class="sub-tab ${supportFilterStatus==="مفتوحة"?"on":""}" onclick="setSupportFilterStatus('مفتوحة')"><span>مفتوحة</span><b>${openCnt}</b></button>
+      <button type="button" class="sub-tab ${supportFilterStatus==="مغلقة"?"on":""}" onclick="setSupportFilterStatus('مغلقة')"><span>مغلقة</span><b>${closedCnt}</b></button>
+    </div>
+    <div class="sub-filters">
+      <input type="search" placeholder="بحث بالاسم أو التواصل أو الرسالة أو الرد..." value="${esc(supportFilterQ)}" oninput="filterSupportTable(this.value)">
+    </div>
+    <div id="supportTableWrap">${renderSupportRowsHtml()}</div>
+  </div>`;
+}
+function replySupportModal(id){
+  const t=(DB.support||[]).find(x=>String(x.id)===String(id));
+  if(!t){toast("التذكرة غير موجودة");return}
+  modal(`<form class="editor-form" data-id="${esc(t.id)}" onsubmit="event.preventDefault();submitReplySupport(this)">
+    <h3>الرد على تذكرة الدعم</h3>
+    <div class="enroll-detail-grid" style="margin:8px 0">
+      <div><small>الطالب</small><b>${esc(t.name||"—")}</b></div>
+      <div><small>التواصل</small><b dir="ltr">${esc(t.contact||"—")}</b></div>
+      <div><small>النوع</small><b>${esc(t.category||"—")}</b></div>
+    </div>
+    <div class="lesson" style="margin:8px 0"><b>الرسالة:</b><p style="margin:4px 0 0">${esc(t.text||"")}</p></div>
+    <fieldset>
+      <label>رد الإدارة (يظهر للطالب في حسابه)<textarea name="reply" rows="4" maxlength="2000" required placeholder="اكتب ردك هنا...">${esc(t.reply||"")}</textarea></label>
+      <label>حالة التذكرة بعد الرد
+        <select name="status">
+          <option value="مفتوحة" ${t.status==="مفتوحة"?"selected":""}>مفتوحة</option>
+          <option value="مغلقة" ${t.status==="مغلقة"?"selected":""}>مغلقة</option>
+        </select>
+      </label>
+      <div class="card-actions" style="margin-top:12px">
+        <button type="submit" class="btn green">حفظ الرد</button>
+        <button type="button" class="btn sm" onclick="manualEnrollFromTicketModal('${esc(t.id)}')">+ إضافة الطالب لكورس</button>
+        <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+      </div>
+    </fieldset>
+  </form>`);
+}
+async function submitReplySupport(form){
+  const id=form.dataset.id;
+  const t=(DB.support||[]).find(x=>String(x.id)===String(id));
+  if(!t){closeModal();return}
+  const reply=form.elements.reply.value.trim();
+  const status=form.elements.status.value==="مغلقة"?"مغلقة":"مفتوحة";
+  if(!reply){toast("اكتب نص الرد");return}
+  const btn=form.querySelector('button[type="submit"]');
+  if(btn){btn.disabled=true;btn.textContent="جاري الحفظ..."}
+  try{
+    if(isCloudAdmin()||hasPermission("manageSupport")){
+      await window.FRAME_FB.replySupportTicket(id,reply,status);
+      await syncRoleFromCloud();
+      closeModal();toast("تم حفظ الرد على التذكرة");return;
+    }
+    t.reply=reply;t.status=status;save();closeModal();render();toast("تم حفظ الرد (محلي)");
+  }catch(e){
+    console.error("submitReplySupport failed:",e);
+    toast("تعذّر حفظ الرد — تأكد من نشر قواعد Firestore المحدّثة");
+    if(btn){btn.disabled=false;btn.textContent="حفظ الرد"}
+  }
+}
+function manualEnrollFromTicketModal(ticketId){
+  const t=(DB.support||[]).find(x=>String(x.id)===String(ticketId));
+  if(!t){toast("التذكرة غير موجودة");return}
+  if(!DB.courses.length){toast("أضف كورساً أولاً");return}
+  const allUsers=Array.isArray(DB.members)&&DB.members.length?DB.members:(DB.students||[]);
+  const matchedUser=t.ownerUid?allUsers.find(u=>String(u.id)===String(t.ownerUid)):allUsers.find(u=>(t.contact&&(String(u.email||"").toLowerCase()===String(t.contact).toLowerCase()||String(u.phone||"")===String(t.contact)))||(t.name&&String(u.name||"").trim()===String(t.name).trim()));
+  const studentId=t.ownerUid||matchedUser?.id||"";
+  const studentName=matchedUser?.name||t.name||"طالب";
+  const alreadyEnrolled=studentId?getStudentEnrolledCourses(studentId):[];
+  const enrolledIds=new Set(alreadyEnrolled.map(c=>String(c.id)));
+  const availableCourses=DB.courses.filter(c=>!enrolledIds.has(String(c.id)));
+  modal(`<form class="editor-form" data-ticket-id="${esc(t.id)}" onsubmit="event.preventDefault();submitManualEnroll(this)">
+    <h3>إضافة الطالب لكورس يدوياً</h3>
+    <div class="enroll-detail-grid" style="margin:8px 0">
+      <div><small>اسم الطالب</small><b>${esc(studentName)}</b></div>
+      <div><small>التواصل</small><b dir="ltr">${esc(t.contact||"—")}</b></div>
+    </div>
+    ${alreadyEnrolled.length?`<div class="enroll-courses-list" style="margin-bottom:10px"><small>الكورسات المشترك فيها حالياً (${alreadyEnrolled.length}):</small><div class="badges">${alreadyEnrolled.map(c=>`<span class="badge grn">${esc(c.title)}</span>`).join("")}</div></div>`:""}
+    <fieldset>
+      ${studentId?`<input type="hidden" name="studentId" value="${esc(studentId)}"><input type="hidden" name="studentName" value="${esc(studentName)}">`:`
+      <label>اختر حساب الطالب
+        <select name="studentId" required>
+          <option value="">اختر طالباً...</option>
+          ${allUsers.map(u=>`<option value="${esc(u.id)}" data-name="${esc(u.name||"")}">${esc(u.name||u.id)}${u.grade?` — ${esc(u.grade)}`:""}</option>`).join("")}
+        </select>
+      </label>`}
+      <label>اختر الكورس للإضافة
+        <select name="courseId" required ${availableCourses.length?"":"disabled"}>
+          ${availableCourses.length
+            ?availableCourses.map(c=>`<option value="${esc(c.id)}">${esc(c.title)} — ${c.price?c.price+" جنيه":"مجاني"}</option>`).join("")
+            :`<option value="">الطالب مشترك في كل الكورسات بالفعل</option>`}
+        </select>
+      </label>
+      <label class="permission-check" style="margin-top:8px"><input type="checkbox" name="addReplyNote" value="1" checked> إرسال رد تلقائي في التذكرة بتأكيد الإضافة للكورس وإغلاقها</label>
+      <div class="card-actions" style="margin-top:12px">
+        <button type="submit" class="btn green" ${availableCourses.length?"":"disabled"}>تأكيد الإضافة للكورس</button>
+        <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+      </div>
+    </fieldset>
+  </form>`);
+}
+async function submitManualEnroll(form){
+  const ticketId=form.dataset.ticketId;
+  const t=(DB.support||[]).find(x=>String(x.id)===String(ticketId));
+  const studentSel=form.elements.studentId;
+  const studentId=studentSel?String(studentSel.value||"").trim():"";
+  let studentName=form.elements.studentName?form.elements.studentName.value.trim():"";
+  if(!studentName&&studentSel&&studentSel.selectedOptions&&studentSel.selectedOptions[0]){
+    studentName=studentSel.selectedOptions[0].dataset.name||"";
+  }
+  const courseId=String(form.elements.courseId?.value||"").trim();
+  const addReplyNote=Boolean(form.elements.addReplyNote&&form.elements.addReplyNote.checked);
+  if(!studentId||!courseId){toast("اختر الطالب والكورس أولاً");return}
+  const cObj=course(courseId);
+  const autoReply=`تمت إضافتك يدوياً إلى كورس «${cObj?.title||"الكورس"}» بنجاح. يمكنك الآن الدخول إليه من قسم «كورساتي».`;
+  const btn=form.querySelector('button[type="submit"]');
+  if(btn){btn.disabled=true;btn.textContent="جاري الإضافة..."}
+  try{
+    if(isCloudAdmin()||hasPermission("manageEnrollments")){
+      await window.FRAME_FB.manualEnrollStudent(studentId,studentName||t?.name||"طالب",courseId);
+      if(addReplyNote&&t&&(isCloudAdmin()||hasPermission("manageSupport"))){
+        try{await window.FRAME_FB.replySupportTicket(t.id,autoReply,"مغلقة")}catch(err){console.warn("Auto-reply skipped:",err)}
+      }
+      await syncRoleFromCloud();
+      closeModal();toast("تمت إضافة الطالب للكورس بنجاح");return;
+    }
+    if(!DB.enrollments.some(e=>String(e.studentId)===studentId&&String(e.courseId)===courseId)){
+      DB.enrollments.push({id:`${studentId}_${courseId}`,studentId,courseId,studentName:studentName||t?.name||"طالب",createdAt:new Date().toISOString()});
+    }
+    if(addReplyNote&&t){t.reply=autoReply;t.status="مغلقة"}
+    save();closeModal();render();toast("تمت إضافة الطالب للكورس (محلي)");
+  }catch(e){
+    console.error("submitManualEnroll failed:",e);
+    toast("تعذّرت إضافة الطالب للكورس — تحقق من الصلاحيات وقواعد Firestore");
+    if(btn){btn.disabled=false;btn.textContent="تأكيد الإضافة للكورس"}
+  }
+}
 
 // ===== لوحات التحكم حسب الصلاحيات =====
 function guard(role){if(!preview)return role==="admin"?isCloudAdmin():isCloudUser()&&session.role===role;return session&&session.role===role}
@@ -2492,19 +2865,112 @@ async function setStatus(coll,id,status){
   }
   const x=DB[coll].find(y=>y.id==id);if(x){x.status=status;save();render()}
 }
+function acceptJoinRequest(id){
+  const req=(DB.join||[]).find(x=>String(x.id)===String(id));
+  if(!req){toast("الطلب غير موجود");return}
+  if(req.job!=="مدرس"){setStatus("join",id,"مقبول");return}
+  const cleanName=String(req.name||"").trim();
+  const exists=(DB.teachers||[]).find(t=>String(t.name||"").trim().toLowerCase()===cleanName.toLowerCase());
+  const subjectNames=[...new Set((DB.subjects||[]).map(s=>String(s.name||"").trim()).filter(Boolean))];
+  const linkedMember=req.ownerUid?(DB.members||DB.students||[]).find(u=>String(u.id)===String(req.ownerUid)):null;
+  const canPromote=Boolean(linkedMember&&linkedMember.role!=="teacher"&&linkedMember.role!=="admin");
+  modal(`<form class="editor-form" data-id="${esc(req.id)}" onsubmit="event.preventDefault();submitAcceptTeacherJoin(this)">
+    <h3>قبول المدرس وإضافته لصفحة المدرسين</h3>
+    <p class="muted">عند التأكيد سيتم قبول طلب الانضمام وإضافة المدرس مباشرة لقائمة المدرسين وصفحة المدرسين العامة.</p>
+    ${exists?`<div class="verify-banner" style="margin:8px 0"><span>يوجد مدرس مسجّل بنفس الاسم «${esc(exists.name)}» (${esc(exists.subject||"")}).</span></div>`:""}
+    <fieldset>
+      <div class="form-grid">
+        <label>الاسم بالكامل<input name="name" required maxlength="120" value="${esc(cleanName)}"></label>
+        <label>المادة<input name="subject" required maxlength="100" list="joinSubjectList" placeholder="مثال: الفيزياء" value="${esc(exists?.subject||subjectNames[0]||"")}"></label>
+      </div>
+      <datalist id="joinSubjectList">${subjectNames.map(n=>`<option value="${esc(n)}"></option>`).join("")}</datalist>
+      <div class="form-grid">
+        <label>رقم الموبايل<input name="phone" maxlength="40" value="${esc(req.phone&&req.phone!=="-"?req.phone:"")}"></label>
+        <label>الشعب / التخصصات (مفصولة بفاصلة)<input name="tracks" maxlength="300" placeholder="علمي علوم، علمي رياضة" value="علمي علوم"></label>
+      </div>
+      <fieldset style="margin:10px 0"><legend>الصفوف الدراسية</legend>
+        <div class="checks">${GRADES.map(g=>`<label><input type="checkbox" name="grades" value="${esc(g)}" ${g==="الثالث الثانوي"?"checked":""}> ${esc(g)}</label>`).join("")}</div>
+      </fieldset>
+      <label>نبذة مختصرة عن المدرس (اختياري)<textarea name="bio" rows="2" maxlength="1000" placeholder="تظهر في بطاقة المدرس"></textarea></label>
+      ${exists?`<label class="permission-check" style="margin-top:8px"><input type="checkbox" name="createTeacher" value="1"> إنشاء بطاقة مدرس جديدة رغم وجود مدرس بنفس الاسم</label>`:""}
+      ${canPromote?`<label class="permission-check" style="margin-top:6px"><input type="checkbox" name="promoteRole" value="1" checked> ترقية حساب المتقدم («${esc(linkedMember.name||cleanName)}») إلى دور «مدرس»</label>`:""}
+      <div class="card-actions" style="margin-top:12px">
+        <button type="submit" class="btn green">تأكيد القبول والإضافة</button>
+        <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+      </div>
+    </fieldset>
+  </form>`);
+}
+async function submitAcceptTeacherJoin(form){
+  const id=form.dataset.id;
+  const req=(DB.join||[]).find(x=>String(x.id)===String(id));
+  if(!req){closeModal();toast("الطلب غير موجود");return}
+  const name=form.elements.name.value.trim();
+  const subject=form.elements.subject.value.trim();
+  const phone=form.elements.phone.value.trim();
+  const bio=form.elements.bio.value.trim();
+  const tracks=form.elements.tracks.value.split(/[,،]+/).map(x=>x.trim()).filter(Boolean).slice(0,10);
+  const grades=[...form.querySelectorAll('input[name="grades"]:checked')].map(x=>x.value).slice(0,10);
+  if(!name||!subject){toast("أدخل اسم المدرس والمادة");return}
+  const data={name,subject,phone,bio,tracks:tracks.length?tracks:["علمي علوم"],grades:grades.length?grades:["الثالث الثانوي"]};
+  const shouldCreate=!form.elements.createTeacher||form.elements.createTeacher.checked;
+  const shouldPromote=Boolean(form.elements.promoteRole&&form.elements.promoteRole.checked&&req.ownerUid);
+  const btn=form.querySelector('button[type="submit"]');
+  if(btn){btn.disabled=true;btn.textContent="جاري الحفظ..."}
+  try{
+    if(isCloudAdmin()){
+      await window.FRAME_FB.updateDocStatus("join",id,"مقبول");
+      if(shouldCreate){
+        await window.FRAME_FB.createTeacher(data);
+      }
+      if(shouldPromote){
+        const linked=(DB.members||DB.students||[]).find(u=>String(u.id)===String(req.ownerUid));
+        if(linked&&linked.role!=="admin"){
+          await window.FRAME_FB.updateMemberAccess(linked.id,{
+            name:linked.name||name,
+            grade:linked.grade||"الثالث الثانوي",
+            role:"teacher",
+            status:"مفعّل",
+            permissions:Array.isArray(linked.permissions)?linked.permissions:[]
+          });
+        }
+      }
+      await Promise.all([syncPublicFromCloud(),syncRoleFromCloud()]);
+      closeModal();
+      toast(shouldCreate?"تم قبول المدرس وإضافته لصفحة المدرسين":"تم قبول الطلب");
+      return;
+    }
+    req.status="مقبول";
+    if(shouldCreate){
+      DB.teachers.push({id:Date.now(),...data,password:"123456"});
+    }
+    if(shouldPromote){
+      const linked=(DB.members||DB.students||[]).find(u=>String(u.id)===String(req.ownerUid));
+      if(linked&&linked.role!=="admin"){linked.role="teacher";linked.status="مفعّل"}
+    }
+    save();closeModal();render();
+    toast(shouldCreate?"تم قبول المدرس وإضافته لصفحة المدرسين":"تم قبول الطلب");
+  }catch(e){
+    console.error("submitAcceptTeacherJoin failed:",e);
+    toast("تعذّر قبول المدرس — تحقق من الصلاحيات وقواعد Firestore");
+    if(btn){btn.disabled=false;btn.textContent="تأكيد القبول والإضافة"}
+  }
+}
 
 const MEMBER_PERMISSION_LABELS={manageCourses:"إدارة الكورسات",manageLessons:"إدارة الدروس والفيديو",manageMembers:"إدارة الأعضاء",manageEnrollments:"تفعيل الاشتراكات",manageSupport:"إدارة الدعم"};
 const MEMBER_ROLE_LABELS={student:"طالب",teacher:"مدرس",admin:"أدمن"};
 function memberEditor(member={}){
   const permissions=Array.isArray(member.permissions)?member.permissions:[];
+  const gradeList=member.grade&&!GRADES.includes(member.grade)?[member.grade,...GRADES]:GRADES;
   return `<form class="member-editor" data-id="${esc(member.id||"")}" onsubmit="event.preventDefault();saveMemberAccess(this)">
-    <h2>${member.id?"تعديل صلاحيات العضو":"إضافة أدمن لعضو موجود"}</h2>
+    <h2>${member.id?"تعديل بيانات وصلاحيات العضو":"إضافة أدمن لعضو موجود"}</h2>
     <p class="muted">لازم العضو يكون سجّل دخوله بجوجل مرة واحدة عشان يظهر حسابه في Firebase.</p>
     <label>معرّف Google UID<input name="uid" required value="${esc(member.id||"")}" ${member.id?"readonly":""} placeholder="انسخ UID من قائمة الأعضاء"></label>
+    ${member.id?`<div class="form-grid"><label>الاسم<input name="name" maxlength="120" value="${esc(member.name||"")}"></label><label>الصف الدراسي<select name="grade">${gradeList.map(g=>`<option ${member.grade===g?"selected":""}>${esc(g)}</option>`).join("")}</select></label></div>`:""}
     <label>الدور<select name="role">${Object.entries(MEMBER_ROLE_LABELS).map(([v,l])=>`<option value="${v}" ${member.role===v?"selected":""}>${l}</option>`).join("")}</select></label>
     <label>الحالة<select name="status">${["مفعّل","قيد المراجعة","مرفوض"].map(v=>`<option ${member.status===v?"selected":""}>${v}</option>`).join("")}</select></label>
     <fieldset><legend>الصلاحيات الإضافية</legend>${Object.entries(MEMBER_PERMISSION_LABELS).map(([v,l])=>`<label class="permission-check"><input type="checkbox" name="permission" value="${v}" ${permissions.includes(v)?"checked":""}> ${l}</label>`).join("")}</fieldset>
-    <button class="btn green">حفظ الصلاحيات</button> <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+    <button class="btn green">حفظ التعديلات</button> <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
   </form>`;
 }
 function editMemberAccess(id){
@@ -2514,6 +2980,8 @@ function editMemberAccess(id){
 function addAdminMember(){modal(memberEditor({role:"admin",status:"مفعّل",permissions:Object.keys(MEMBER_PERMISSION_LABELS)}))}
 async function saveMemberAccess(form){
   const id=form.elements.uid.value.trim();
+  const name=form.elements.name?form.elements.name.value.trim():"";
+  const grade=form.elements.grade?form.elements.grade.value:"";
   const role=form.elements.role.value;
   const status=form.elements.status.value;
   const permissions=[...form.querySelectorAll('input[name="permission"]:checked')].map(x=>x.value);
@@ -2522,7 +2990,7 @@ async function saveMemberAccess(form){
   const member=(DB.members||DB.students||[]).find(x=>String(x.id)===id);
   if(isCloudAdmin()){
     try{
-      await window.FRAME_FB.updateMemberAccess(id,{role,status,permissions});
+      await window.FRAME_FB.updateMemberAccess(id,{name,grade,role,status,permissions});
     }catch(e){
       console.error("updateMemberAccess failed:",e);
       const raw=String(e?.message||"");
@@ -2531,16 +2999,220 @@ async function saveMemberAccess(form){
       else if(raw.includes("permission-denied")||raw.includes("Missing or insufficient permissions"))msg="لا توجد صلاحية لتعديل العضو — تأكد من أن حسابك أدمن ومفعّل البريد ومن نشر قواعد Firestore";
       toast(msg||"تعذّر تحديث العضو. تأكد أن UID لحساب موجود");return;
     }
-    closeModal();toast("تم تحديث الدور والصلاحيات");
+    closeModal();toast("تم تحديث بيانات وصلاحيات العضو");
     syncRoleFromCloud().catch(e=>console.error("syncRoleFromCloud after member update:",e));
     return;
   }
   if(!preview){toast("سجّل الدخول بحساب الأدمن أولاً");return}
   if(!member){toast("في المعاينة اختر عضوًا موجودًا من القائمة");return}
-  Object.assign(member,{role,status,permissions});save();closeModal();render();toast("تم تحديث الصلاحيات محليًا");
+  Object.assign(member,{...(name?{name}:{}),...(grade?{grade}:{}),role,status,permissions});save();closeModal();render();toast("تم تحديث الصلاحيات محليًا");
+}
+let subTab="students",subFilters={q:"",status:"",grade:"",verified:""};
+function normalizeMemberRole(m){
+  if(m?.role==="admin")return"admin";
+  if(m?.role==="teacher")return"teacher";
+  return"student";
+}
+function getAllSubscribers(){
+  return Array.isArray(DB.members)&&DB.members.length?DB.members:(DB.students||[]);
+}
+function findTeacherProfileForMember(m){
+  const name=String(m?.name||"").trim().toLowerCase();
+  return (DB.teachers||[]).find(t=>String(t.userId||"")===String(m?.id||"")||(name&&String(t.name||"").trim().toLowerCase()===name))||null;
+}
+function getUnlinkedTeacherProfiles(){
+  const members=getAllSubscribers();
+  const linkedIds=new Set();
+  const linkedNames=new Set();
+  members.forEach(m=>{
+    if(normalizeMemberRole(m)==="teacher"){
+      linkedIds.add(String(m.id));
+      const nm=String(m.name||"").trim().toLowerCase();
+      if(nm)linkedNames.add(nm);
+    }
+  });
+  return (DB.teachers||[]).filter(t=>{
+    const tid=String(t.userId||t.id||"");
+    const tname=String(t.name||"").trim().toLowerCase();
+    return !linkedIds.has(tid)&&(!tname||!linkedNames.has(tname));
+  });
+}
+function matchesSubFilters(item,isPublicTeacher=false){
+  const q=String(subFilters.q||"").trim().toLowerCase();
+  if(q){
+    const tp=!isPublicTeacher?findTeacherProfileForMember(item):item;
+    const hay=[item.name,item.id,item.phone,item.email,item.grade,item.subject,tp?.subject,item.status].filter(Boolean).join(" ").toLowerCase();
+    if(!hay.includes(q))return false;
+  }
+  if(subFilters.status&&!isPublicTeacher){
+    if(String(item.status||"")!==subFilters.status)return false;
+  }
+  if(subFilters.grade){
+    if(isPublicTeacher){
+      const grades=Array.isArray(item.grades)?item.grades:[];
+      if(!grades.includes(subFilters.grade))return false;
+    }else if(String(item.grade||"")!==subFilters.grade){
+      const tp=findTeacherProfileForMember(item);
+      if(!tp||!Array.isArray(tp.grades)||!tp.grades.includes(subFilters.grade))return false;
+    }
+  }
+  if(subFilters.verified&&!isPublicTeacher){
+    if(subFilters.verified==="yes"&&!item.emailVerified)return false;
+    if(subFilters.verified==="no"&&item.emailVerified)return false;
+  }
+  return true;
+}
+function setSubTab(tab){subTab=tab;render()}
+function setSubFilter(key,val){subFilters[key]=val;render()}
+function resetSubFilters(){subFilters={q:"",status:"",grade:"",verified:""};render()}
+function filterSubTable(val){
+  subFilters.q=val;
+  const wrap=document.getElementById("subTableWrap");
+  const cnt=document.getElementById("subCount");
+  if(!wrap){render();return}
+  const res=renderSubscribersTableHtml();
+  wrap.innerHTML=res.html;
+  if(cnt)cnt.textContent=res.countText;
+}
+function renderSubscribersTableHtml(){
+  const all=getAllSubscribers();
+  const base=subTab==="all"?all:all.filter(m=>normalizeMemberRole(m)===subTab);
+  const rows=base.filter(m=>matchesSubFilters(m,false));
+  const unlinkedTeachers=subTab==="teachers"?getUnlinkedTeacherProfiles().filter(t=>matchesSubFilters(t,true)):[];
+  const statusBadge=s=>{
+    const cls=s==="مفعّل"?"grn":s==="مرفوض"?"red":"";
+    return `<span class="badge ${cls}">${esc(s||"—")}</span>`;
+  };
+  let html="";
+  if(subTab==="students"){
+    html=`<div class="tbl"><table><thead><tr><th>الطالب</th><th>الصف الدراسي</th><th>التواصل</th><th>الحالة</th><th>النقاط</th><th>الكورسات المشترك فيها</th><th>إجراءات</th></tr></thead><tbody>
+      ${rows.map(r=>{
+        const cs=getStudentEnrolledCourses(r.id);
+        return `<tr>
+          <td><b>${esc(r.name||"—")}</b>${preview?"":`<br><code class="enroll-uid" dir="ltr">${esc(r.id)}</code>`}</td>
+          <td>${esc(r.grade||"—")}</td>
+          <td>${r.email?`<span dir="ltr">${esc(r.email)}</span>`:""}${r.phone&&r.phone!=="—"?`${r.email?"<br>":""}<span dir="ltr">${esc(r.phone)}</span>`:(!r.email?"—":"")}</td>
+          <td>${statusBadge(r.status)}</td>
+          <td>${esc(r.points||0)}</td>
+          <td>${cs.length?`<div class="badges">${cs.slice(0,3).map(c=>`<button type="button" class="badge enroll-course-chip" onclick="openCourseLessons('${esc(c.id)}')">${esc(c.title)}</button>`).join("")}${cs.length>3?`<span class="badge">+${cs.length-3}</span>`:""}</div>`:`<span class="muted">لا يوجد</span>`}</td>
+          <td><button class="btn ghost sm" data-id="${esc(r.id)}" onclick="editMemberAccess(this.dataset.id)">تعديل</button> ${r.status!=="مفعّل"?`<button class="btn green sm" onclick="setStatus('students','${esc(r.id)}','مفعّل')">تفعيل</button> `:""}<button class="btn red sm" onclick="confirmDelItem('students','${esc(r.id)}')">حذف</button></td>
+        </tr>`;
+      }).join("")||`<tr><td colspan="7" class="muted" style="text-align:center;padding:18px">لا يوجد طلاب مطابقون للفلاتر الحالية.</td></tr>`}
+    </tbody></table></div>`;
+  }else if(subTab==="teachers"){
+    html=`<div class="tbl"><table><thead><tr><th>المدرس</th><th>المادة</th><th>الحالة</th><th>الكورسات</th><th>الصلاحيات</th><th>إجراءات</th></tr></thead><tbody>
+      ${rows.map(r=>{
+        const tp=findTeacherProfileForMember(r);
+        const courseCount=tp?DB.courses.filter(c=>String(c.teacherId)===String(tp.id)).length:0;
+        return `<tr>
+          <td><b>${esc(r.name||"—")}</b>${preview?"":`<br><code class="enroll-uid" dir="ltr">${esc(r.id)}</code>`}</td>
+          <td>${esc(tp?.subject||r.subject||"—")}</td>
+          <td>${statusBadge(r.status)}</td>
+          <td>${tp?courseCount:"—"}</td>
+          <td>${(r.permissions||[]).map(p=>esc(MEMBER_PERMISSION_LABELS[p]||p)).join("، ")||"بدون صلاحيات إضافية"}</td>
+          <td>${tp?`<button class="btn sm" data-id="${esc(tp.id)}" onclick="openAdminTeacherPage(this.dataset.id)">صفحة المدرس</button> `:""}<button class="btn ghost sm" data-id="${esc(r.id)}" onclick="editMemberAccess(this.dataset.id)">تعديل</button> ${r.status!=="مفعّل"?`<button class="btn green sm" onclick="setStatus('students','${esc(r.id)}','مفعّل')">تفعيل</button> `:""}<button class="btn red sm" onclick="confirmDelItem('students','${esc(r.id)}')">حذف</button></td>
+        </tr>`;
+      }).join("")||`<tr><td colspan="6" class="muted" style="text-align:center;padding:18px">لا يوجد حسابات مدرسين مرتبطة مطابقة للفلاتر.</td></tr>`}
+    </tbody></table></div>`;
+    if(unlinkedTeachers.length){
+      html+=`<div class="sub-linked-box">
+        <div class="sec-head" style="margin-bottom:8px"><div><h3>صفحات المدرسين الظاهرة بالموقع (${unlinkedTeachers.length})</h3><p class="sub">مدرسون لديهم صفحة عامة على الموقع بدون حساب دخول مرتبط بدور «مدرس».</p></div><button class="btn ghost sm" onclick="adminSec='teachers';selectedAdminTeacherId='';render()">إدارة المدرسين</button></div>
+        <div class="tbl"><table><thead><tr><th>المدرس</th><th>المادة</th><th>الصفوف</th><th>الكورسات</th><th>إجراءات</th></tr></thead><tbody>
+          ${unlinkedTeachers.map(t=>`<tr>
+            <td><b>${esc(t.name||"—")}</b></td>
+            <td><span class="badge">${esc(t.subject||"—")}</span></td>
+            <td>${esc((t.grades||[]).join("، ")||"—")}</td>
+            <td>${DB.courses.filter(c=>String(c.teacherId)===String(t.id)).length}</td>
+            <td><button class="btn sm" data-id="${esc(t.id)}" onclick="openAdminTeacherPage(this.dataset.id)">صفحة المدرس</button> <button class="btn ghost sm" data-id="${esc(t.id)}" onclick="editTeacher(this.dataset.id)">تعديل</button></td>
+          </tr>`).join("")}
+        </tbody></table></div>
+      </div>`;
+    }
+  }else if(subTab==="admins"){
+    html=`<div class="tbl"><table><thead><tr><th>المدير</th><th>UID</th><th>الحالة</th><th>الصلاحيات</th><th>إجراءات</th></tr></thead><tbody>
+      ${rows.map(r=>`<tr>
+        <td><b>${esc(r.name||"—")}</b>${r.email?`<br><small class="muted" dir="ltr">${esc(r.email)}</small>`:""}</td>
+        <td dir="ltr"><code class="enroll-uid">${esc(r.id)}</code></td>
+        <td>${statusBadge(r.status)}</td>
+        <td>${(r.permissions||[]).map(p=>esc(MEMBER_PERMISSION_LABELS[p]||p)).join("، ")||"صلاحيات كاملة"}</td>
+        <td><button class="btn ghost sm" data-id="${esc(r.id)}" onclick="editMemberAccess(this.dataset.id)">تعديل</button> ${String(r.id)!==String(session?.id)?`<button class="btn red sm" onclick="confirmDelItem('students','${esc(r.id)}')">حذف</button>`:""}</td>
+      </tr>`).join("")||`<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">لا يوجد مديرون مطابقون للفلاتر.</td></tr>`}
+    </tbody></table></div>`;
+  }else{
+    html=`<div class="tbl"><table><thead><tr><th>الاسم</th><th>الدور</th><th>الصف / المادة</th><th>الحالة</th><th>النقاط</th><th>إجراءات</th></tr></thead><tbody>
+      ${rows.map(r=>{
+        const role=normalizeMemberRole(r);
+        const tp=role==="teacher"?findTeacherProfileForMember(r):null;
+        return `<tr>
+          <td><b>${esc(r.name||"—")}</b>${preview?"":`<br><code class="enroll-uid" dir="ltr">${esc(r.id)}</code>`}</td>
+          <td><span class="badge ${role==="admin"?"red":role==="teacher"?"grn":""}">${MEMBER_ROLE_LABELS[role]||role}</span></td>
+          <td>${esc(role==="teacher"?(tp?.subject||r.subject||"—"):(r.grade||"—"))}</td>
+          <td>${statusBadge(r.status)}</td>
+          <td>${esc(r.points||0)}</td>
+          <td><button class="btn ghost sm" data-id="${esc(r.id)}" onclick="editMemberAccess(this.dataset.id)">تعديل</button> ${r.status!=="مفعّل"?`<button class="btn green sm" onclick="setStatus('students','${esc(r.id)}','مفعّل')">تفعيل</button> `:""}<button class="btn red sm" onclick="confirmDelItem('students','${esc(r.id)}')">حذف</button></td>
+        </tr>`;
+      }).join("")||`<tr><td colspan="6" class="muted" style="text-align:center;padding:18px">لا يوجد مشتركون مطابقون للفلاتر.</td></tr>`}
+    </tbody></table></div>`;
+  }
+  const totalUnlinked=subTab==="teachers"?unlinkedTeachers.length:0;
+  const countText=subTab==="teachers"&&totalUnlinked
+    ?`عرض ${rows.length} حساب مدرس + ${totalUnlinked} صفحة مدرس`
+    :`عرض ${rows.length} من ${base.length}`;
+  return {html,countText};
+}
+function renderSubscribersPage(){
+  const all=getAllSubscribers();
+  const studentsCnt=all.filter(m=>normalizeMemberRole(m)==="student").length;
+  const teachersAccCnt=all.filter(m=>normalizeMemberRole(m)==="teacher").length;
+  const unlinkedTeachersCnt=getUnlinkedTeacherProfiles().length;
+  const adminsCnt=all.filter(m=>normalizeMemberRole(m)==="admin").length;
+  const hasFilter=Boolean(subFilters.q||subFilters.status||subFilters.grade||subFilters.verified);
+  const res=renderSubscribersTableHtml();
+  const showVerified=!preview&&all.some(m=>typeof m.emailVerified==="boolean");
+  const tabs=[
+    ["students","طلاب",studentsCnt],
+    ["teachers","مدرسين",teachersAccCnt+unlinkedTeachersCnt],
+    ["admins","مديرين",adminsCnt],
+    ["all","الكل",all.length]
+  ];
+  return `<div class="panel subscribers-panel">
+    <div class="sec-head">
+      <div>
+        <h2>المشتركين</h2>
+        <p class="sub">إدارة جميع الحسابات مقسّمة إلى طلاب ومدرسين ومديرين مع فلاتر بحث وتصفية سريعة.</p>
+      </div>
+      <div class="card-actions">
+        ${subTab==="teachers"?`<button class="btn green sm" onclick="addTeacher()">+ إضافة مدرس</button>`:""}
+        ${subTab==="admins"?`<button class="btn green sm" onclick="addAdminMember()">+ إضافة أدمن</button>`:""}
+        ${isCloudAdmin()?`<button class="btn ghost sm" onclick="syncRoleFromCloud()">تحديث القائمة</button>`:""}
+      </div>
+    </div>
+    <div class="sub-tabs" role="tablist">
+      ${tabs.map(([k,label,cnt])=>`<button type="button" role="tab" aria-selected="${subTab===k}" class="sub-tab ${subTab===k?"on":""}" onclick="setSubTab('${k}')"><span>${label}</span><b>${cnt}</b></button>`).join("")}
+    </div>
+    <div class="sub-filters">
+      <input type="search" id="subSearch" placeholder="بحث بالاسم، الموبايل، البريد، UID، المادة..." value="${esc(subFilters.q)}" oninput="filterSubTable(this.value)">
+      <select onchange="setSubFilter('status',this.value)" aria-label="تصفية بالحالة">
+        <option value="">كل الحالات</option>
+        ${["مفعّل","قيد المراجعة","مرفوض"].map(s=>`<option value="${s}" ${subFilters.status===s?"selected":""}>${s}</option>`).join("")}
+      </select>
+      ${subTab!=="admins"?`<select onchange="setSubFilter('grade',this.value)" aria-label="تصفية بالصف الدراسي">
+        <option value="">كل الصفوف</option>
+        ${GRADES.map(g=>`<option value="${g}" ${subFilters.grade===g?"selected":""}>${g}</option>`).join("")}
+      </select>`:""}
+      ${showVerified?`<select onchange="setSubFilter('verified',this.value)" aria-label="تصفية بتفعيل البريد">
+        <option value="">كل حالات البريد</option>
+        <option value="yes" ${subFilters.verified==="yes"?"selected":""}>بريد مفعّل</option>
+        <option value="no" ${subFilters.verified==="no"?"selected":""}>غير مفعّل</option>
+      </select>`:""}
+      ${hasFilter?`<button type="button" class="btn ghost sm" onclick="resetSubFilters()">مسح الفلاتر</button>`:""}
+      <span id="subCount" class="muted sub-count">${esc(res.countText)}</span>
+    </div>
+    <div id="subTableWrap">${res.html}</div>
+  </div>`;
 }
 function membersPage(){
-  const members=DB.members||DB.students||[];
+  const members=getAllSubscribers();
   return `<div class="panel members-panel"><div class="sec-head"><div><h2>الأعضاء والصلاحيات</h2><p class="sub">غيّر دور العضو أو امنحه صلاحيات محددة. إضافة الأدمن تتم لحساب Google موجود.</p></div><button class="btn green" onclick="addAdminMember()">+ إضافة أدمن</button></div>
   <div class="tbl"><table><thead><tr><th>الاسم</th><th>UID</th><th>الدور</th><th>الحالة</th><th>الصلاحيات</th><th>إجراء</th></tr></thead><tbody>
   ${members.map(m=>`<tr><td>${esc(m.name||"—")}</td><td dir="ltr"><code>${esc(m.id)}</code></td><td><span class="badge ${m.role==="admin"?"red":m.role==="teacher"?"grn":""}">${MEMBER_ROLE_LABELS[m.role]||m.role||"طالب"}</span></td><td>${esc(m.status||"—")}</td><td>${(m.permissions||[]).map(p=>esc(MEMBER_PERMISSION_LABELS[p]||p)).join("، ")||"بدون صلاحيات إضافية"}</td><td><button class="btn sm" data-member-id="${esc(m.id)}" onclick="editMemberAccess(this.dataset.memberId)">تعديل</button> <button class="btn red sm" onclick="confirmDelItem('members','${esc(m.id)}')">حذف</button></td></tr>`).join("")||`<tr><td colspan="6">لا يوجد أعضاء. سجّل حسابًا بجوجل أولاً.</td></tr>`}
@@ -2548,15 +3220,333 @@ function membersPage(){
 }
 function gradeResult(id){
   const r=DB.results.find(x=>String(x.id)===String(id));
-  formModal(`تصحيح / تعديل الدرجة${r?" (من "+r.total+")":""}`,[["score","الدرجة",null,r&&r.score!=null?String(r.score):""]],async()=>{
-    const raw=fv("score").trim();
-    const score=+raw;
-    if(raw===""||!Number.isFinite(score)||score<0||(r&&score>r.total)){toast("أدخل درجة صحيحة");return}
-    if(isCloudAdmin()){
-      try{await window.FRAME_FB.gradeResultDoc(id,score);await syncRoleFromCloud();closeModal();toast("تم حفظ الدرجة");return}catch(e){toast("تعذّر حفظ الدرجة");return}
+  if(!r){toast("النتيجة غير موجودة");return}
+  modal(`<form class="editor-form" data-id="${esc(r.id)}" onsubmit="event.preventDefault();submitEditResult(this)">
+    <h3>تصحيح / تعديل النتيجة</h3>
+    <p class="muted">الطالب: <b>${esc(r.studentName||(student(r.studentId)||{}).name||"—")}</b></p>
+    <fieldset>
+      <div class="form-grid">
+        <label>العنوان<input name="title" required maxlength="160" value="${esc(r.title||"")}"></label>
+        <label>النوع<select name="type"><option value="امتحان" ${r.type==="امتحان"?"selected":""}>امتحان</option><option value="واجب" ${r.type==="واجب"?"selected":""}>واجب</option></select></label>
+      </div>
+      <div class="form-grid">
+        <label>الدرجة<input name="score" type="number" step="0.5" min="0" placeholder="اتركه فارغاً لـ قيد التصحيح" value="${r.score!=null?esc(r.score):""}"></label>
+        <label>الدرجة النهائية<input name="total" type="number" step="0.5" min="1" max="1000" value="${esc(r.total||10)}"></label>
+      </div>
+      ${r.answer?`<label>إجابة الطالب<textarea rows="3" readonly>${esc(r.answer)}</textarea></label>`:""}
+      <div class="card-actions" style="margin-top:12px">
+        <button type="submit" class="btn green">حفظ التعديلات</button>
+        <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+      </div>
+    </fieldset>
+  </form>`);
+}
+async function submitEditResult(form){
+  const id=form.dataset.id;
+  const r=DB.results.find(x=>String(x.id)===String(id));
+  if(!r){closeModal();return}
+  const title=form.elements.title.value.trim();
+  const type=form.elements.type.value==="واجب"?"واجب":"امتحان";
+  const total=Math.max(1,Math.min(1000,Number(form.elements.total.value)||10));
+  const rawScore=form.elements.score.value.trim();
+  const score=rawScore===""?null:Number(rawScore);
+  if(!title){toast("أدخل العنوان");return}
+  if(score!==null&&(!Number.isFinite(score)||score<0||score>total)){toast("الدرجة يجب أن تكون بين 0 والدرجة النهائية");return}
+  if(isCloudAdmin()){
+    try{
+      await window.FRAME_FB.editResultDoc(id,{title,type,total,score});
+      await syncRoleFromCloud();closeModal();toast("تم حفظ التعديلات");return;
+    }catch(e){
+      console.error("editResultDoc failed:",e);
+      if(score!==null){
+        try{await window.FRAME_FB.gradeResultDoc(id,score);await syncRoleFromCloud();closeModal();toast("تم حفظ الدرجة (حدّث قواعد Firestore لتعديل العنوان)");return}catch{}
+      }
+      toast("تعذّر حفظ التعديلات");return;
     }
-    if(r){r.score=score;save();closeModal();render();toast("تم حفظ الدرجة")}
+  }
+  r.title=title;r.type=type;r.total=total;r.score=score;
+  save();closeModal();render();toast("تم حفظ التعديلات");
+}
+
+// ===== إدارة الواجبات والامتحانات (إضافة / تعديل / حذف / حل) =====
+let assessTab="manage",assessFilters={q:"",type:"",courseId:""};
+function setAssessTab(t){assessTab=t;render()}
+function setAssessFilter(k,v){assessFilters[k]=v;render()}
+function filterAssessTable(val){
+  assessFilters.q=val;
+  const wrap=document.getElementById("assessTableWrap");
+  if(!wrap){render();return}
+  const allowed=wrap.dataset.scope==="teacher"
+    ?DB.courses.filter(c=>String(c.teacherId)===String(wrap.dataset.tid)).map(c=>String(c.id))
+    :null;
+  wrap.innerHTML=renderAssessmentsListHtml(allowed);
+}
+function renderAssessmentsListHtml(allowedCourseIds=null){
+  const list=(DB.assessments||[]).filter(a=>!allowedCourseIds||allowedCourseIds.includes(String(a.courseId)));
+  const q=String(assessFilters.q||"").trim().toLowerCase();
+  const filtered=list.filter(a=>{
+    if(assessFilters.type&&a.type!==assessFilters.type)return false;
+    if(assessFilters.courseId&&String(a.courseId)!==String(assessFilters.courseId))return false;
+    if(q){
+      const cTitle=(course(a.courseId)||{}).title||"";
+      if(![a.title,a.description,a.type,cTitle].join(" ").toLowerCase().includes(q))return false;
+    }
+    return true;
   });
+  return `<div class="tbl"><table><thead><tr><th>العنوان</th><th>النوع</th><th>الكورس</th><th>الدرجة</th><th>المحتوى</th><th>موعد التسليم</th><th>إجراءات</th></tr></thead><tbody>
+    ${filtered.map(a=>{
+      const qCnt=Array.isArray(a.questions)?a.questions.length:0;
+      const cTitle=(course(a.courseId)||{}).title||"—";
+      const safeLink=a.link&&/^https?:\/\//i.test(a.link)?a.link:"";
+      return `<tr>
+        <td><b>${esc(a.title)}</b>${a.description?`<br><small class="muted">${esc(String(a.description).slice(0,70))}${String(a.description).length>70?"…":""}</small>`:""}</td>
+        <td><span class="badge ${a.type==="امتحان"?"red":"grn"}">${esc(a.type)}</span></td>
+        <td>${esc(cTitle)}</td>
+        <td>${esc(a.totalPoints||0)}</td>
+        <td>${qCnt?`<span class="badge">${qCnt} سؤال</span>`:""}${safeLink?` <a class="badge" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">رابط ↗</a>`:(!qCnt?`<span class="muted">تسليم نصي</span>`:"")}</td>
+        <td>${esc(a.dueDate||"—")}</td>
+        <td>
+          <button type="button" class="btn ghost sm" onclick="assessmentModal('${esc(a.id)}')">تعديل</button>
+          <button type="button" class="btn red sm" onclick="confirmDelItem('assessments','${esc(a.id)}')">حذف</button>
+        </td>
+      </tr>`;
+    }).join("")||`<tr><td colspan="7" class="muted" style="text-align:center;padding:18px">لا توجد امتحانات أو واجبات مضافة بعد. اضغط «+ إضافة امتحان / واجب» للبدء.</td></tr>`}
+  </tbody></table></div>`;
+}
+function renderAssessmentsPanel(teacherScopeId=""){
+  const isTeacherScope=Boolean(teacherScopeId);
+  const coursesList=isTeacherScope?DB.courses.filter(c=>String(c.teacherId)===String(teacherScopeId)):DB.courses;
+  const allowedIds=isTeacherScope?coursesList.map(c=>String(c.id)):null;
+  const assessAll=(DB.assessments||[]).filter(a=>!allowedIds||allowedIds.includes(String(a.courseId)));
+  const resAll=(DB.results||[]).filter(r=>!allowedIds||allowedIds.includes(String(r.courseId)));
+  const pendingCnt=resAll.filter(r=>r.score==null).length;
+  return `<div class="panel">
+    <div class="sec-head">
+      <div>
+        <h2>${isTeacherScope?"واجباتي وامتحاناتي":"الواجبات والامتحانات"}</h2>
+        <p class="sub">إضافة وتعديل وحذف الامتحانات والواجبات مع أسئلة اختيار من متعدد أو روابط خارجية، ومراجعة وتصحيح نتائج الطلاب.</p>
+      </div>
+      <div class="card-actions">
+        <button type="button" class="btn green" onclick="assessmentModal('','${esc(teacherScopeId)}')">+ إضافة امتحان / واجب</button>
+      </div>
+    </div>
+    <div class="sub-tabs" role="tablist">
+      <button type="button" role="tab" aria-selected="${assessTab==="manage"}" class="sub-tab ${assessTab==="manage"?"on":""}" onclick="setAssessTab('manage')"><span>الواجبات والامتحانات</span><b>${assessAll.length}</b></button>
+      <button type="button" role="tab" aria-selected="${assessTab==="results"}" class="sub-tab ${assessTab==="results"?"on":""}" onclick="setAssessTab('results')"><span>نتائج وتسليمات الطلاب</span><b>${resAll.length}${pendingCnt?` (${pendingCnt})`:""}</b></button>
+    </div>
+    ${assessTab==="manage"?`
+      <div class="sub-filters">
+        <input type="search" placeholder="بحث بالعنوان أو الوصف أو الكورس..." value="${esc(assessFilters.q)}" oninput="filterAssessTable(this.value)">
+        <select onchange="setAssessFilter('type',this.value)" aria-label="تصفية بالنوع">
+          <option value="">الكل (امتحان / واجب)</option>
+          <option value="امتحان" ${assessFilters.type==="امتحان"?"selected":""}>امتحان</option>
+          <option value="واجب" ${assessFilters.type==="واجب"?"selected":""}>واجب</option>
+        </select>
+        <select onchange="setAssessFilter('courseId',this.value)" aria-label="تصفية بالكورس">
+          <option value="">كل الكورسات</option>
+          ${coursesList.map(c=>`<option value="${esc(c.id)}" ${String(assessFilters.courseId)===String(c.id)?"selected":""}>${esc(c.title)}</option>`).join("")}
+        </select>
+      </div>
+      <div id="assessTableWrap" data-scope="${isTeacherScope?"teacher":"admin"}" data-tid="${esc(teacherScopeId)}">${renderAssessmentsListHtml(allowedIds)}</div>
+    `:`
+      <div class="tbl"><table><thead><tr><th>الطالب</th><th>الكورس</th><th>النوع</th><th>العنوان</th><th>النتيجة</th><th>إجراءات</th></tr></thead><tbody>
+        ${resAll.map(r=>`<tr>
+          <td><b>${esc(r.studentName||(student(r.studentId)||{}).name||"—")}</b></td>
+          <td>${esc((course(r.courseId)||{}).title||"—")}</td>
+          <td><span class="badge ${r.type==="امتحان"?"red":"grn"}">${esc(r.type||"—")}</span></td>
+          <td>${esc(r.title||"—")}</td>
+          <td>${r.score==null?`<span class="badge">قيد التصحيح</span>`:`<b>${esc(r.score)} / ${esc(r.total)}</b>`}</td>
+          <td><button type="button" class="btn sm" onclick="gradeResult('${esc(r.id)}')">${r.score==null?"تصحيح":"تعديل"}</button> ${guard("admin")?`<button type="button" class="btn red sm" onclick="confirmDelItem('results','${esc(r.id)}')">حذف</button>`:""}</td>
+        </tr>`).join("")||`<tr><td colspan="6" class="muted" style="text-align:center;padding:18px">لا توجد تسليمات أو نتائج طلاب بعد.</td></tr>`}
+      </tbody></table></div>
+    `}
+  </div>`;
+}
+let assessDraftQuestions=[];
+function addAssessQuestionRow(){
+  const listEl=document.getElementById("assessQList");
+  if(!listEl)return;
+  const idx=listEl.querySelectorAll(".assess-q-box").length;
+  const div=document.createElement("div");
+  div.className="assess-q-box";
+  div.dataset.idx=String(idx);
+  div.innerHTML=assessQuestionBoxHtml(idx,{text:"",options:["","","",""],correct:0});
+  listEl.appendChild(div);
+}
+function removeAssessQuestionRow(btn){
+  const box=btn.closest(".assess-q-box");
+  if(box)box.remove();
+  document.querySelectorAll("#assessQList .assess-q-box").forEach((el,i)=>{
+    el.dataset.idx=String(i);
+    const num=el.querySelector(".assess-q-num");
+    if(num)num.textContent=`سؤال ${i+1}`;
+    el.querySelectorAll('input[type="radio"]').forEach(rd=>{rd.name=`aq_correct_${i}`});
+  });
+}
+function assessQuestionBoxHtml(idx,q){
+  const opts=[0,1,2,3].map(k=>String((q.options&&q.options[k])||""));
+  const correct=Number(q.correct)||0;
+  return `<div class="assess-q-head">
+      <span class="assess-q-num">سؤال ${idx+1}</span>
+      <button type="button" class="btn red sm" onclick="removeAssessQuestionRow(this)">حذف السؤال</button>
+    </div>
+    <input type="text" class="aq-text" maxlength="500" placeholder="اكتب نص السؤال..." value="${esc(q.text||"")}" style="width:100%">
+    <div class="assess-q-opts">
+      ${opts.map((opt,k)=>`<div class="assess-opt-row">
+        <input type="radio" name="aq_correct_${idx}" value="${k}" ${correct===k?"checked":""} title="تحديد كإجابة صحيحة">
+        <input type="text" class="aq-opt" maxlength="200" placeholder="اختيار ${k+1}" value="${esc(opt)}">
+      </div>`).join("")}
+    </div>
+    <small class="muted" style="display:block;margin-top:4px">حدّد الدائرة بجانب الإجابة الصحيحة.</small>`;
+}
+function assessmentModal(id="",teacherScopeId=""){
+  const isTeacherScope=Boolean(teacherScopeId);
+  const coursesList=isTeacherScope?DB.courses.filter(c=>String(c.teacherId)===String(teacherScopeId)):DB.courses;
+  if(!coursesList.length){toast("أضف كورساً أولاً قبل إضافة امتحان أو واجب");return}
+  const existing=id?(DB.assessments||[]).find(a=>String(a.id)===String(id)):null;
+  const qs=existing&&Array.isArray(existing.questions)?existing.questions:[];
+  const initType=existing?.type||"امتحان";
+  modal(`<form class="editor-form" data-id="${esc(existing?.id||"")}" onsubmit="event.preventDefault();submitAssessmentForm(this)">
+    <h3>${existing?"تعديل "+esc(existing.type):"إضافة امتحان / واجب جديد"}</h3>
+    <fieldset>
+      <div class="form-grid">
+        <label>النوع
+          <select name="type" onchange="if(!this.form.dataset.id&&this.form.elements.totalPoints.dataset.touched!=='1')this.form.elements.totalPoints.value=this.value==='واجب'?'10':'20'">
+            <option value="امتحان" ${initType==="امتحان"?"selected":""}>امتحان</option>
+            <option value="واجب" ${initType==="واجب"?"selected":""}>واجب</option>
+          </select>
+        </label>
+        <label>الكورس
+          <select name="courseId" required>
+            ${coursesList.map(c=>`<option value="${esc(c.id)}" ${String(existing?.courseId||coursesList[0].id)===String(c.id)?"selected":""}>${esc(c.title)}</option>`).join("")}
+          </select>
+        </label>
+      </div>
+      <label>العنوان<input name="title" required maxlength="160" placeholder="مثال: امتحان الفصل الأول" value="${esc(existing?.title||"")}"></label>
+      <div class="form-grid">
+        <label>الدرجة النهائية<input name="totalPoints" type="number" min="0" max="1000" value="${esc(existing?existing.totalPoints:(initType==="واجب"?10:20))}" oninput="this.dataset.touched='1'"></label>
+        <label>موعد التسليم / التاريخ (اختياري)<input name="dueDate" maxlength="80" placeholder="مثال: الجمعة 10 مساءً" value="${esc(existing?.dueDate||"")}"></label>
+      </div>
+      <label>الوصف والتعليمات (اختياري)<textarea name="description" rows="2" maxlength="3000" placeholder="تفاصيل الامتحان أو الواجب للطلاب">${esc(existing?.description||"")}</textarea></label>
+      <label>رابط خارجي اختياري (Google Form / ملف PDF / Drive)<input name="link" type="url" dir="ltr" maxlength="1000" placeholder="https://..." value="${esc(existing?.link||"")}"></label>
+      <div style="margin-top:12px">
+        <div class="sec-head" style="margin-bottom:6px">
+          <b>الأسئلة (اختيار من متعدد — اختياري)</b>
+          <button type="button" class="btn sm" onclick="addAssessQuestionRow()">+ إضافة سؤال</button>
+        </div>
+        <div id="assessQList" class="assess-q-list">
+          ${qs.map((q,i)=>`<div class="assess-q-box" data-idx="${i}">${assessQuestionBoxHtml(i,q)}</div>`).join("")}
+        </div>
+      </div>
+      <div class="card-actions" style="margin-top:14px">
+        <button type="submit" class="btn green">${existing?"حفظ التعديلات":"إضافة وحفظ"}</button>
+        <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+      </div>
+    </fieldset>
+  </form>`);
+}
+async function submitAssessmentForm(form){
+  const id=form.dataset.id;
+  const type=form.elements.type.value==="واجب"?"واجب":"امتحان";
+  const courseId=form.elements.courseId.value;
+  const title=form.elements.title.value.trim();
+  const totalPoints=Math.max(0,Math.min(1000,Number(form.elements.totalPoints.value)||0));
+  const dueDate=form.elements.dueDate.value.trim();
+  const description=form.elements.description.value.trim();
+  const link=form.elements.link.value.trim();
+  if(!title){toast("أدخل عنوان الامتحان أو الواجب");return}
+  if(link&&!/^https?:\/\//i.test(link)){toast("الرابط يجب أن يبدأ بـ https:// أو http://");return}
+  const questions=[...form.querySelectorAll("#assessQList .assess-q-box")].map(box=>{
+    const text=box.querySelector(".aq-text")?.value.trim()||"";
+    const opts=[...box.querySelectorAll(".aq-opt")].map(el=>el.value.trim()).filter(Boolean);
+    const checked=box.querySelector('input[type="radio"]:checked');
+    const correct=checked?Math.min(Math.max(0,Number(checked.value)||0),Math.max(0,opts.length-1)):0;
+    return {text,options:opts,correct};
+  }).filter(q=>q.text&&q.options.length>=2);
+  const data={courseId,type,title,totalPoints,dueDate,description,link,questions};
+  const btn=form.querySelector('button[type="submit"]');
+  if(btn){btn.disabled=true;btn.textContent="جاري الحفظ..."}
+  try{
+    if(isCloudAdmin()||hasPermission("manageCourses")){
+      if(id)await window.FRAME_FB.updateAssessment(id,data);
+      else await window.FRAME_FB.createAssessment(data);
+      await loadSecondaryPublicIfNeeded(true);
+      closeModal();toast(id?"تم حفظ التعديلات":"تمت الإضافة بنجاح");return;
+    }
+    if(!Array.isArray(DB.assessments))DB.assessments=[];
+    if(id){
+      const idx=DB.assessments.findIndex(a=>String(a.id)===String(id));
+      if(idx>=0)DB.assessments[idx]={...DB.assessments[idx],...data};
+    }else{
+      DB.assessments.push({id:"a_"+Date.now(),...data});
+    }
+    save();closeModal();render();toast(id?"تم حفظ التعديلات":"تمت الإضافة بنجاح");
+  }catch(e){
+    console.error("submitAssessmentForm failed:",e);
+    toast(e?.message&&!String(e.message).startsWith("{")?String(e.message):"تعذّر الحفظ — تأكد من نشر قواعد Firestore المحدّثة");
+    if(btn){btn.disabled=false;btn.textContent=id?"حفظ التعديلات":"إضافة وحفظ"}
+  }
+}
+function openAssessmentModal(aid){
+  const a=(DB.assessments||[]).find(x=>String(x.id)===String(aid));
+  if(!a){toast("العنصر غير موجود");return}
+  const qs=Array.isArray(a.questions)?a.questions:[];
+  const safeLink=a.link&&/^https?:\/\//i.test(a.link)?a.link:"";
+  modal(`<form class="editor-form" data-id="${esc(a.id)}" onsubmit="event.preventDefault();submitStudentAssessment(this)">
+    <h3>${esc(a.type)}: ${esc(a.title)}</h3>
+    ${a.description?`<p class="muted">${esc(a.description)}</p>`:""}
+    <div class="badges" style="margin-bottom:8px">
+      <span class="badge ${a.type==="امتحان"?"red":"grn"}">${esc(a.type)}</span>
+      <span class="badge">${esc(a.totalPoints||0)} درجة</span>
+      ${a.dueDate?`<span class="badge">الموعد: ${esc(a.dueDate)}</span>`:""}
+    </div>
+    ${safeLink?`<p><a class="btn ghost sm" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">فتح رابط ${esc(a.type)} ↗</a></p>`:""}
+    ${qs.length?qs.map((q,i)=>`<div class="assess-solve-q">
+      <p>${i+1}. ${esc(q.text)}</p>
+      ${(q.options||[]).map((opt,k)=>`<label><input type="radio" name="sq_${i}" value="${k}" required> <span>${esc(opt)}</span></label>`).join("")}
+    </div>`).join(""):`<label>اكتب إجابتك / رابط حلك<textarea name="answer" rows="4" placeholder="اكتب إجابة الواجب هنا..."></textarea></label>`}
+    <div class="card-actions" style="margin-top:12px">
+      <button type="submit" class="btn green">${a.type==="امتحان"?"تسليم الامتحان":"تسليم الواجب"}</button>
+      <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+    </div>
+  </form>`);
+}
+async function submitStudentAssessment(form){
+  const a=(DB.assessments||[]).find(x=>String(x.id)===String(form.dataset.id));
+  if(!a){closeModal();return}
+  const qs=Array.isArray(a.questions)?a.questions:[];
+  let score=null,total=Number(a.totalPoints)||10,answer="";
+  if(qs.length){
+    let correctCnt=0;
+    for(let i=0;i<qs.length;i++){
+      const r=form.querySelector(`input[name="sq_${i}"]:checked`);
+      if(r&&Number(r.value)===Number(qs[i].correct))correctCnt++;
+    }
+    if(a.type==="امتحان"){
+      total=Math.min(20,Math.max(1,qs.length));
+      score=Math.min(total,correctCnt);
+    }else{
+      score=null;
+      answer=`تم حل ${qs.length} سؤال (إجابات صحيحة: ${correctCnt}/${qs.length})`;
+    }
+  }else{
+    answer=form.elements.answer?form.elements.answer.value.trim():"";
+    if(a.type==="امتحان")score=0;
+  }
+  const pts=a.type==="امتحان"?(score||0)*10:5;
+  if(isCloudUser()&&cloudState.hasCloudData){
+    try{
+      const res=await window.FRAME_FB.submitExamOrHw({courseId:a.courseId,type:a.type,title:a.title,score,total:a.type==="امتحان"?Math.min(20,Math.max(1,total)):total,answer,pointsDelta:pts});
+      if(session)session.points=res.newPoints;
+      await syncRoleFromCloud();
+      closeModal();
+      toast(a.type==="امتحان"?`تم التسليم! نتيجتك: ${score} من ${total}`:"تم تسليم الواجب للمراجعة +5 نقاط");
+      return;
+    }catch(e){console.error("submitStudentAssessment failed:",e);toast("تعذّر التسليم — تأكد من تفعيل البريد أو قواعد Firestore");return}
+  }
+  if(session&&session.role==="student")DB.results.push({id:Date.now(),studentId:session.id,studentName:session.name,courseId:a.courseId,type:a.type,title:a.title,score,total,answer});
+  addPoints(pts);save();closeModal();render();
+  toast(a.type==="امتحان"?`تم التسليم! نتيجتك: ${score} من ${total}`:"تم تسليم الواجب +5 نقاط");
 }
 function replyForumModal(id){
   const f=DB.forum.find(x=>String(x.id)===String(id));if(!f)return;
@@ -2964,29 +3954,29 @@ function renderMenusEditor(){
   </div>`;
 }
 function adminPage(){if(!preview&&!isCloudAdmin())return googleAccount();if(!guard("admin"))return `<div class="wrap"><div class="panel"><h1>لوحة تحكم الأدمن</h1><p>الصفحة دي للأدمن بس.</p><button class="btn" onclick="demoLogin('admin')">دخول أدمن تجريبي</button></div></div>`;
-const secs=[["overview","نظرة عامة"],["homeBuilder","الصفحة الرئيسية والودجات"],["branding","الهوية واللوجو والألوان"],["menus","القوائم والهيدر والفوتر"],["members","الأعضاء والصلاحيات"],["students","الطلاب وطلبات التسجيل"],["teachers","المدرسين"],["subjects","المواد والصفوف"],["courses","الكورسات والباقات"],["lessons","الدروس"],["enrollments","الاشتراكات وطلبات الدفع"],["paymentSettings","إعدادات الدفع"],["results","الواجبات والامتحانات"],["forum","المنتدى"],["sessions","الجلسات المباشرة"],["join","طلبات الانضمام"],["support","تذاكر الدعم"],["settings","إعدادات ونسخ احتياطي"]];
+const secs=[["overview","نظرة عامة"],["homeBuilder","الصفحة الرئيسية والودجات"],["branding","الهوية واللوجو والألوان"],["menus","القوائم والهيدر والفوتر"],["members","الأعضاء والصلاحيات"],["students","المشتركين"],["teachers","المدرسين"],["subjects","المواد والصفوف"],["courses","الكورسات والباقات"],["lessons","الدروس"],["enrollments","الاشتراكات وطلبات الدفع"],["paymentSettings","إعدادات الدفع"],["results","الواجبات والامتحانات"],["forum","المنتدى"],["sessions","الجلسات المباشرة"],["join","طلبات الانضمام"],["support","تذاكر الدعم"],["settings","إعدادات ونسخ احتياطي"]];
 let body="";
-if(adminSec==="overview")body=overviewCards([["طالب",DB.students.length],["مدرس",DB.teachers.length],["كورس",DB.courses.length],["اشتراك",DB.enrollments.length],["طلب دفع معلّق",(DB.requests||[]).filter(r=>(r.paymentStatus||"pending_verification")==="pending_verification").length],["تذكرة دعم",DB.support.filter(s=>s.status==="مفتوحة").length]])
-+`<div class="panel"><h3>إدارة المنصة</h3><p>${preview?"معاينة محلية":"الإدارة بحساب جوجل"}</p><div class="card-actions"><button class="btn" onclick="adminSec='paymentSettings';render()">إعدادات الدفع</button><button class="btn" onclick="adminSec='enrollments';render()">مراجعة طلبات الدفع</button><button class="btn" onclick="adminSec='courses';render()">الكورسات والباقات</button><button class="btn" onclick="adminSec='lessons';render()">الدروس والفيديوهات</button>${isCloudAdmin()?`<button class="btn green" id="seedBtn" onclick="seedCloudNow()">تعبئة محتوى تجريبي</button>`:""}</div></div>`;
+if(adminSec==="overview")body=overviewCards([["مشترك",DB.students.length],["مدرس",DB.teachers.length],["كورس",DB.courses.length],["اشتراك",DB.enrollments.length],["طلب دفع معلّق",(DB.requests||[]).filter(r=>(r.paymentStatus||"pending_verification")==="pending_verification").length],["تذكرة دعم",DB.support.filter(s=>s.status==="مفتوحة").length]])
++`<div class="panel"><h3>إدارة المنصة</h3><p>${preview?"معاينة محلية":"الإدارة بحساب جوجل"}</p><div class="card-actions"><button class="btn" onclick="adminSec='students';render()">المشتركين</button><button class="btn" onclick="adminSec='teachers';selectedAdminTeacherId='';render()">المدرسين</button><button class="btn" onclick="adminSec='courses';render()">الكورسات والباقات</button><button class="btn" onclick="adminSec='lessons';render()">الدروس والفيديوهات</button><button class="btn" onclick="adminSec='paymentSettings';render()">إعدادات الدفع</button><button class="btn" onclick="adminSec='enrollments';render()">مراجعة طلبات الدفع</button>${isCloudAdmin()?`<button class="btn green" id="seedBtn" onclick="seedCloudNow()">تعبئة محتوى تجريبي</button>`:""}</div></div>`;
 if(adminSec==="homeBuilder")body=renderHomeBuilder();
 if(adminSec==="branding")body=renderBrandingEditor();
 if(adminSec==="menus")body=renderMenusEditor();
 if(adminSec==="members")body=membersPage();
-if(adminSec==="students")body=crudTable("الطلاب وطلبات التسجيل",DB.students,[["الاسم",r=>r.name],["الصف",r=>r.grade],["الحالة",r=>r.status],["النقاط",r=>r.points||0]],null,"students",r=>`<button class="btn ghost sm" data-id="${esc(r.id)}" onclick="editMemberAccess(this.dataset.id)">تعديل</button> ${r.status!=="مفعّل"?`<button class="btn green sm" onclick="setStatus('students','${esc(r.id)}','مفعّل')">تفعيل</button> `:""}`);
+if(adminSec==="students")body=renderSubscribersPage();
 if(adminSec==="teachers")body=selectedAdminTeacherId?renderAdminTeacherDetail(selectedAdminTeacherId):crudTable("المدرسين",DB.teachers,[["الاسم",r=>r.name],["المادة",r=>r.subject],["الصفوف",r=>(r.grades||[]).join("، ")],["الكورسات",r=>DB.courses.filter(c=>String(c.teacherId)===String(r.id)).length],["الدروس",r=>DB.courses.filter(c=>String(c.teacherId)===String(r.id)).reduce((a,c)=>a+(Array.isArray(c.lessons)?c.lessons.length:0),0)]],"addTeacher()","teachers");
-if(adminSec==="subjects")body=crudTable("المواد",DB.subjects,[["المادة",r=>r.name],["الصف",r=>r.grade]],"addSubject()","subjects");
+if(adminSec==="subjects")body=crudTable("المواد",DB.subjects,[["المادة",r=>r.name],["الصف",r=>r.grade],["الكورسات",r=>DB.courses.filter(c=>c.subject===r.name&&c.grade===r.grade).length],["المدرسين",r=>DB.teachers.filter(t=>t.subject===r.name).length]],"addSubject()","subjects");
 if(adminSec==="courses"){
   const filteredCourses=adminTeacherFilter?DB.courses.filter(c=>String(c.teacherId)===String(adminTeacherFilter)):DB.courses;
-  body=teacherFilterBar(adminTeacherFilter,filteredCourses.length)+crudTable("الكورسات",filteredCourses,[["العنوان",r=>r.title],["المدرس",r=>(teacher(r.teacherId)||{}).name],["الصف",r=>r.grade],["السعر",r=>r.price+" جنيه"],["الدروس",r=>(r.lessons||[]).length],["الباقة",r=>r.pkg]],`addCourse('${esc(adminTeacherFilter||"")}')`,"courses",r=>`<button class="btn sm" data-tid="${esc(r.teacherId)}" onclick="openAdminTeacherPage(this.dataset.tid)">صفحة المدرس</button> `);
+  body=teacherFilterBar(adminTeacherFilter,filteredCourses.length)+crudTable("الكورسات",filteredCourses,[["العنوان",r=>r.title],["المدرس",r=>(teacher(r.teacherId)||{}).name],["الصف",r=>r.grade],["السعر",r=>r.price+" جنيه"],["الدروس",r=>(r.lessons||[]).length],["الباقة",r=>r.pkg]],`addCourse('${esc(adminTeacherFilter||"")}')`,"courses",r=>`<button class="btn green sm" data-cid="${esc(r.id)}" onclick="openCourseLessons(this.dataset.cid)">الدروس</button> <button class="btn sm" data-tid="${esc(r.teacherId)}" onclick="openAdminTeacherPage(this.dataset.tid)">صفحة المدرس</button> `);
 }
 if(adminSec==="lessons")body=lessonManager();
-if(adminSec==="enrollments")body=((preview||hasPermission("manageEnrollments"))?pendingPanel():"")+crudTable("الاشتراكات",DB.enrollments,[["الطالب",r=>r.studentName||(student(r.studentId)||{}).name],["الكورس",r=>(course(r.courseId)||{}).title]],null,"enrollments");
+if(adminSec==="enrollments")body=((preview||hasPermission("manageEnrollments"))?pendingPanel():"")+renderEnrollmentsPanel();
 if(adminSec==="paymentSettings")body=renderPaymentSettingsAdmin();
-if(adminSec==="results")body=crudTable("الواجبات والامتحانات والنتائج",DB.results,[["الطالب",r=>r.studentName||(student(r.studentId)||{}).name],["النوع",r=>r.type],["العنوان",r=>r.title],["النتيجة",r=>r.score==null?"قيد التصحيح":r.score+" / "+r.total]],null,"results",r=>`<button class="btn sm" onclick="gradeResult('${esc(r.id)}')">${r.score==null?"تصحيح":"تعديل الدرجة"}</button> `);
+if(adminSec==="results")body=renderAssessmentsPanel("");
 if(adminSec==="forum")body=crudTable("المنتدى",DB.forum,[["الكورس",r=>(course(r.courseId)||{}).title],["الكاتب",r=>r.author],["النص",r=>r.text],["الرد",r=>r.reply||"—"]],null,"forum");
 if(adminSec==="sessions")body=crudTable("الجلسات المباشرة",DB.sessions,[["العنوان",r=>r.title],["الكورس",r=>(course(r.courseId)||{}).title],["الموعد",r=>r.when]],`addSession(${esc(JSON.stringify(DB.courses.map(c=>String(c.id))))})`,"sessions");
-if(adminSec==="join")body=crudTable("طلبات الانضمام",DB.join,[["الاسم",r=>r.name],["الموبايل",r=>r.phone||"—"],["الوظيفة",r=>r.job],["الحالة",r=>r.status]],null,"join",r=>`${r.status!=="مقبول"?`<button class="btn green sm" onclick="setStatus('join','${esc(r.id)}','مقبول')">قبول</button> `:""}${r.status!=="مرفوض"?`<button class="btn ghost sm" onclick="setStatus('join','${esc(r.id)}','مرفوض')">رفض</button> `:""}`);
-if(adminSec==="support")body=crudTable("تذاكر الدعم",DB.support,[["الاسم",r=>r.name],["التواصل",r=>r.contact],["النوع",r=>r.category],["الرسالة",r=>r.text],["الحالة",r=>r.status]],null,"support",r=>`<button class="btn ${r.status==="مفتوحة"?"green":"ghost"} sm" onclick="setStatus('support','${esc(r.id)}','${r.status==="مفتوحة"?"مغلقة":"مفتوحة"}')">${r.status==="مفتوحة"?"إغلاق":"إعادة فتح"}</button> `);
+if(adminSec==="join")body=crudTable("طلبات الانضمام",DB.join,[["الاسم",r=>r.name],["الموبايل",r=>r.phone||"—"],["الوظيفة",r=>r.job],["الحالة",r=>r.status]],null,"join",r=>`${r.status!=="مقبول"?`<button class="btn green sm" onclick="acceptJoinRequest('${esc(r.id)}')">قبول</button> `:""}${r.status!=="مرفوض"?`<button class="btn ghost sm" onclick="setStatus('join','${esc(r.id)}','مرفوض')">رفض</button> `:""}`);
+if(adminSec==="support")body=renderSupportTicketsAdmin();
 if(adminSec==="settings")body=`<div class="panel editor-form"><h2>الإعدادات العامة والنسخ الاحتياطي</h2>
 <p class="muted">لتغيير اللوجو والألوان والنصوص الكاملة والوصف استخدم قسم <b>الهوية واللوجو والألوان</b>.</p>
 <div class="card-actions"><button class="btn green" onclick="exportBackup()">⬇ تصدير نسخة احتياطية (JSON)</button>
@@ -3004,8 +3994,7 @@ if(teacherSec==="overview")body=overviewCards([["كورساتي",myCourses.lengt
 if(teacherSec==="courses")body=crudTable("كورساتي",myCourses,[["العنوان",r=>r.title],["الصف",r=>r.grade],["السعر",r=>r.price+" جنيه"],["الدروس",r=>(r.lessons||[]).length],["الباقة",r=>r.pkg],["النوع",r=>r.mandatory?"إلزامي":"مرن"]],`addCourse('${esc(me.id)}')`,"courses",r=>`<button class="btn sm" onclick="teacherSec='lessons';render()">الدروس</button> `);
 if(teacherSec==="lessons")body=lessonManager(me.id);
 if(teacherSec==="students")body=crudTable("طلابي المشتركين في كورساتي",myStudents,[["الاسم",r=>r.name],["الصف",r=>r.grade],["النقاط",r=>r.points||0]],null,null);
-if(teacherSec==="results")body=crudTable("واجباتي وامتحاناتي ونتائجها",myResults,[["الطالب",r=>r.studentName||(student(r.studentId)||{}).name],["النوع",r=>r.type],["العنوان",r=>r.title],["النتيجة",r=>r.score==null?"قيد التصحيح":r.score+" / "+r.total]],null,null)
-+myResults.filter(r=>r.score==null).map(r=>`<div class="panel">${esc(r.studentName||(student(r.studentId)||{}).name)} — ${esc(r.title)} <button class="btn sm" onclick="gradeResult('${esc(r.id)}')">تصحيح</button></div>`).join("");
+if(teacherSec==="results")body=renderAssessmentsPanel(String(me.id));
 if(teacherSec==="points")body=crudTable("نقاط طلابي",[...myStudents].sort((a,b)=>(b.points||0)-(a.points||0)),[["الطالب",r=>r.name],["النقاط",r=>r.points||0]],null,null);
 if(teacherSec==="forum")body=crudTable("منتدى كورساتي",DB.forum.filter(f=>myIds.includes(f.courseId)),[["الكورس",r=>(course(r.courseId)||{}).title],["الكاتب",r=>r.author],["النص",r=>r.text],["الرد",r=>r.reply||"—"]],null,"forum");
 if(teacherSec==="sessions")body=crudTable("جلساتي المباشرة",DB.sessions.filter(s=>myIds.includes(s.courseId)),[["العنوان",r=>r.title],["الكورس",r=>(course(r.courseId)||{}).title],["الموعد",r=>r.when]],`addSession(${esc(JSON.stringify(myIds.map(String)))})`,"sessions");
@@ -3174,7 +4163,7 @@ if(window.FRAME_FB&&window.FRAME_FB.ready&&!fastPublicDone)syncPublicFromCloud()
 render();
 
 function clearPrivateData(){
-  for(const key of ["students","results","support","join","enrollments","requests"])DB[key]=[];
+  for(const key of ["students","results","assessments","support","join","enrollments","requests"])DB[key]=[];
   paymentSettingsLoaded=false;paymentSettingsState=null;
   closeModal();
 }
