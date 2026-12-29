@@ -1,12 +1,12 @@
 {
-    "projectId": "frame-edu-42b9d",
-      "appId": "1:10075392063:web:a51d159e994849e07e108a",
-        "apiKey": "AIzaSyABZDVP8870nAVy92xq-zkv3fEAbYzj9Lo",
-          "authDomain": "frame-edu-42b9d.firebaseapp.com",
-            "firestoreDatabaseId": "(default)",
-              "storageBucket": "frame-edu-42b9d.firebasestorage.app",
-                "messagingSenderId": "10075392063",
-                  "measurementId": "G-FH4ZHPKY8E",
-                    "oAuthClientId": "10075392063-99232al7enpehu3e188dndbqg9gl2p6j.apps.googleusercontent.com",
-                      "recaptchaSiteKey": ""
-                      }
+  "projectId": "frame-edu-42b9d",
+  "appId": "1:10075392063:web:a51d159e994849e07e108a",
+  "apiKey": "AIzaSyABZDVP8870nAVy92xq-zkv3fEAbYzj9Lo",
+  "authDomain": "framecourses.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "frame-edu-42b9d.firebasestorage.app",
+  "messagingSenderId": "10075392063",
+  "measurementId": "G-FH4ZHPKY8E",
+  "oAuthClientId": "10075392063-99232al7enpehu3e188dndbqg9gl2p6j.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
+}
