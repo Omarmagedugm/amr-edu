@@ -1308,6 +1308,10 @@ async function sendRequest(form){
     if(status)status.textContent="يرجى إدخال رقم المرجع / العملية أو رفع صورة الإيصال على الأقل.";
     return;
   }
+  if(session.auth!=="google"&&!(window.FRAME_FB?.user?.emailVerified??session.emailVerified)){
+    if(status)status.innerHTML='فعّل بريدك الإلكتروني أولاً قبل إرسال إثبات الدفع، ثم حاول مرة أخرى. <button type="button" class="btn sm" onclick="resendVerifyAction()">إعادة إرسال رسالة التفعيل</button>';
+    return;
+  }
   if(!preview&&!isCloudUser()){if(status)status.textContent="سجّل دخولك أولاً.";return}
   checkoutState.submitting=true;
   if(btn){btn.disabled=true;btn.textContent="جاري الإرسال…"}
@@ -1350,7 +1354,7 @@ async function sendRequest(form){
     toast("تم إرسال الطلب للمراجعة");
   }catch(e){
     const msg=String(e?.message||"");
-    if(status)status.textContent=msg&&!msg.startsWith("{")?msg:"تعذّر إرسال إثبات الدفع — تحقق من تفعيل البريد أو قواعد الأمان";
+    if(status)status.innerHTML=(msg&&!msg.startsWith("{")?esc(msg):"تعذّر إرسال إثبات الدفع — فعّل بريدك الإلكتروني أولاً ثم حاول مرة أخرى")+' <button type="button" class="btn sm" onclick="resendVerifyAction()">إعادة إرسال رسالة التفعيل</button>';
   }finally{
     checkoutState.submitting=false;
     if(btn){btn.disabled=false;btn.textContent="إرسال إثبات الدفع للمراجعة"}

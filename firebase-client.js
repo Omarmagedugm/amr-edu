@@ -98,6 +98,11 @@ function handleFirestoreError(error, operationType, path) {
   throw new Error(JSON.stringify(errInfo));
 }
 
+function isVerifiedOrGoogle(user) {
+  return Boolean(user && (user.emailVerified
+    || (user.providerData || []).some((p) => p.providerId === 'google.com')));
+}
+
 function isBootstrapAdmin(user) {
   return Boolean(
     user &&
@@ -906,7 +911,7 @@ async function savePaymentSettings(settings) {
 }
 
 async function uploadReceipt(file, progress) {
-  if (!currentUser || !currentUser.emailVerified) throw new Error('Verified login required');
+  if (!isVerifiedOrGoogle(currentUser)) throw new Error('فعّل بريدك الإلكتروني أولاً قبل إرسال إثبات الدفع');
   if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     throw new Error('صيغة الإيصال غير مدعومة (JPG / PNG / WebP)');
   }
