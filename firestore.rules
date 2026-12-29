@@ -488,13 +488,14 @@ service cloud.firestore {
       allow get, list: if hasPermission('manageEnrollments') || (isVerified() && existing().studentId == request.auth.uid);
       allow create: if isVerified() && isValidId(id) && isValidId(incoming().courseId)
         && incoming().keys().hasAll(['courseId', 'studentId', 'studentName', 'contact', 'createdAt'])
-        && incoming().keys().hasOnly(['courseId', 'studentId', 'studentName', 'contact', 'reference', 'paymentMethod', 'paymentStatus', 'paymentReference', 'receiptUrl', 'amount', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['courseId', 'studentId', 'studentName', 'contact', 'reference', 'paymentMethod', 'paymentStatus', 'paymentReference', 'senderPhone', 'receiptUrl', 'amount', 'createdAt', 'updatedAt'])
         && incoming().studentId == request.auth.uid
         && id == request.auth.uid + '_' + incoming().courseId
         && isNonEmptyStr(incoming().studentName, 120)
         && isNonEmptyStr(incoming().contact, 120)
         && isBoundedStr(incoming().get('reference', ''), 120)
         && isBoundedStr(incoming().get('paymentReference', ''), 120)
+        && isBoundedStr(incoming().get('senderPhone', ''), 40)
         && validReceiptUrl(incoming().get('receiptUrl', ''))
         && (
           !('paymentMethod' in incoming())
@@ -530,10 +531,11 @@ service cloud.firestore {
           && incoming().paymentStatus == 'pending_verification'
           && isNonEmptyStr(incoming().contact, 120)
           && isBoundedStr(incoming().get('paymentReference', ''), 120)
+          && isBoundedStr(incoming().get('senderPhone', ''), 40)
           && validReceiptUrl(incoming().get('receiptUrl', ''))
           && (incoming().get('paymentReference', '').size() > 0 || incoming().get('receiptUrl', '').size() > 0)
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['contact', 'reference', 'paymentMethod', 'paymentStatus', 'paymentReference', 'receiptUrl', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['contact', 'reference', 'paymentMethod', 'paymentStatus', 'paymentReference', 'senderPhone', 'receiptUrl', 'updatedAt'])
         )
       );
       allow delete: if hasPermission('manageEnrollments');
@@ -542,7 +544,6 @@ service cloud.firestore {
     // ===== Enrollments =====
     match /enrollments/{enrollmentId} {
       allow get: if isValidId(enrollmentId) && isVerified() && (hasPermission('manageEnrollments') || existing().studentId == request.auth.uid);
-      allow list: if isAdmin();
       allow list: if isVerified() && (hasPermission('manageEnrollments') || existing().studentId == request.auth.uid);
       allow create: if isValidId(enrollmentId) && isVerified() && isValidEnrollment(incoming())
         && enrollmentId == incoming().studentId + '_' + incoming().courseId
@@ -557,7 +558,6 @@ service cloud.firestore {
     // ===== Exam & Homework Results =====
     match /results/{resultId} {
       allow get: if isValidId(resultId) && isVerified() && (isAdmin() || existing().studentId == request.auth.uid);
-      allow list: if isAdmin();
       allow list: if isVerified() && (isAdmin() || existing().studentId == request.auth.uid);
       allow create: if isValidId(resultId) && isVerified() && isValidResult(incoming())
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
@@ -582,7 +582,6 @@ service cloud.firestore {
     // ===== Support Tickets =====
     match /support/{ticketId} {
       allow get: if isValidId(ticketId) && isVerified() && (isAdmin() || existing().ownerUid == request.auth.uid);
-      allow list: if isAdmin();
       allow list: if isVerified() && (isAdmin() || existing().ownerUid == request.auth.uid);
       allow create: if isValidId(ticketId) && isVerified() && isValidSupportTicket(incoming())
         && incoming().ownerUid == request.auth.uid
@@ -599,7 +598,6 @@ service cloud.firestore {
     // ===== Team Join Requests =====
     match /join/{requestId} {
       allow get: if isValidId(requestId) && isVerified() && (isAdmin() || existing().ownerUid == request.auth.uid);
-      allow list: if isAdmin();
       allow list: if isVerified() && (isAdmin() || existing().ownerUid == request.auth.uid);
       allow create: if isValidId(requestId) && isVerified() && isValidJoinRequest(incoming())
         && incoming().ownerUid == request.auth.uid

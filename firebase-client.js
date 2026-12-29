@@ -335,11 +335,10 @@ async function loadPublicData() {
 
 async function loadSecondaryPublicData() {
   if (!db) return null;
-  const result = { sessions: [], forum: [], leaderboard: [] };
+  const result = { sessions: [], forum: [] };
   const specs = [
     ['sessions', 50],
     ['forum', 100],
-    ['leaderboard', 100],
   ];
   await Promise.all(
     specs.map(async ([colName, maxDocs]) => {
@@ -927,6 +926,7 @@ async function requestEnrollment(courseId, contactOrPayload, legacyRef) {
     const method = String(contactOrPayload.paymentMethod || '').trim();
     if (!PAYMENT_METHODS.includes(method)) throw new Error('اختر وسيلة دفع صالحة');
     const paymentReference = str(contactOrPayload.paymentReference || '', 120).trim();
+    const senderPhone = str(contactOrPayload.senderPhone || '', 40).trim();
     const receiptUrl = str(contactOrPayload.receiptUrl || '', 180000).trim();
     if (!paymentReference && !receiptUrl) {
       throw new Error('أدخل رقم المرجع أو ارفع صورة الإيصال على الأقل');
@@ -953,6 +953,7 @@ async function requestEnrollment(courseId, contactOrPayload, legacyRef) {
         paymentMethod: method,
         paymentStatus: 'pending_verification',
         paymentReference,
+        senderPhone,
         receiptUrl,
         updatedAt: serverTimestamp(),
       };
@@ -973,6 +974,7 @@ async function requestEnrollment(courseId, contactOrPayload, legacyRef) {
       paymentMethod: method,
       paymentStatus: 'pending_verification',
       paymentReference,
+      senderPhone,
       receiptUrl,
       amount,
       createdAt: serverTimestamp(),

@@ -40,7 +40,7 @@ function defaultSite(){return {
     greenColor:"#6035dc",
     showSupportBtn:true,
     supportBtnText:"تواصل مع الدعم",
-    showDarkToggle:true,
+    showDarkToggle:false,
     showSearchBtn:true,
     searchBtnText:"ابحث في الموقع",
     showDemoButtons:true,
@@ -179,7 +179,7 @@ function ensureCloudReady(){
     fbImportPromise=new Promise((resolve)=>{
       const done=()=>resolve(isCloudReady());
       window.addEventListener("frame-fb-ready",done,{once:true});
-      import("./firebase-client.js?v=20261228b").catch(()=>{
+      import("./firebase-client.js?v=20261229d").catch(()=>{
         fbImportPromise=null;
         if(!cloudState.loaded){cloudState.failed=true;render()}
         resolve(false);
@@ -208,7 +208,7 @@ function saveSite(silent){
 }
 let session=preview&&JSON.parse(localStorage.getItem("frame_session")||localStorage.getItem("noor_session")||"null");
 if(session&&session.auth==="google")session=null;
-let view={name:"home"},filters={grade:"",track:"",sgrade:"الثالث الثانوي",cgrade:"",cq:""},adminSec="overview",adminTeacherFilter="",selectedAdminTeacherId="",teacherSec="overview",courseTab="about",builderSub="widgets",authTab="login",payFilter="pending_verification",dark=localStorage.getItem("frame_dark")==="1",cloudState={loaded:cachedBootHasData,hasCloudData:cachedBootHasData};
+let view={name:"home"},filters={grade:"",track:"",sgrade:"الثالث الثانوي",cgrade:"",cq:""},adminSec="overview",adminTeacherFilter="",selectedAdminTeacherId="",teacherSec="overview",courseTab="about",builderSub="widgets",authTab="login",payFilter="pending_verification",dark=false,cloudState={loaded:cachedBootHasData,hasCloudData:cachedBootHasData};
 let paymentSettingsState=null,paymentSettingsLoaded=false,checkoutState={courseId:null,method:null,file:null,previewUrl:"",submitting:false};
 const DEFAULT_PAY_SETTINGS={instapayEnabled:false,instapayIpa:"",instapayPhone:"",walletEnabled:false,walletNumbers:[],fawryEnabled:false,fawryCodeOrPhone:"",fawryInstructions:""};
 const PAY_WALLET_PRESETS=["فودافون كاش","اتصالات كاش","أورنج كاش","وي باي","محفظة بنكية"];
@@ -267,8 +267,7 @@ function renderLogoMark(forFooter){
 function header(){const u=session,b=SITE().branding,ann=b.announcement||{},hLinks=(SITE().menus.header||[]).filter(l=>l.enabled!==false);
 const annBar=ann.enabled&&ann.text?`<div class="ann-bar" style="background:${safeHex(ann.bg,"#0b2547")};color:${safeHex(ann.color,"#ffffff")}"><span>${esc(ann.text)}</span>${ann.target==="url"&&safeUrl(ann.url)?` <a href="${esc(safeUrl(ann.url))}" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">اعرف المزيد</a>`:ann.target&&ann.target!=="none"?` <a href="#" onclick="${ann.target==="support"?"supportModal()":`go('${esc(ann.target)}')`};return false" style="color:inherit;text-decoration:underline">اعرف المزيد</a>`:""}</div>`:"";
 return `${annBar}<header><div class="hbar"><a class="logo" href="#" onclick="go('home');return false">${renderLogoMark(false)}<span class="logo-text">${esc(b.name)}<small>${esc(b.tagline)}</small></span></a><button class="menu-toggle" aria-label="القائمة" aria-expanded="false" onclick="toggleMenu()"><svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
-${b.showDarkToggle!==false?`<button class="icon-btn" title="الوضع الليلي" onclick="toggleDark()">${dark?"☀":"☾"}</button>`:""}
-${b.showSearchBtn!==false?`<button class="search-pill" aria-label="بحث" onclick="searchModal()">${esc(b.searchBtnText||"ابحث في الموقع")}</button>`:""}
+${b.showSearchBtn!==false?`<button class="search-pill" type="button" aria-label="${esc(b.searchBtnText||"بحث")}" title="${esc(b.searchBtnText||"ابحث في الموقع")}" onclick="searchModal()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>`:""}
 ${hLinks.length?`<nav class="hnav">${hLinks.map(l=>navLinkHtml(l.label,l.target,l.url,"hnav-link")).join("")}<button onclick="openCatalog(true)">المفضلة</button></nav>`:`<nav class="hnav"><button onclick="go('home')">الرئيسية</button><button onclick="openCatalog()">الكورسات</button><button onclick="go('join')">انضم كمدرس</button><button onclick="openCatalog(true)">المفضلة</button></nav>`}
 <div class="sp"></div>
 ${renderPwaInstallBtn("header")}
@@ -280,7 +279,6 @@ ${u.role==="student"?`<button class="btn green sm" onclick="go('student')">حس�
 :`<button class="btn darkb sm signin" onclick="go('login')">${esc(b.loginBtnText||"تسجيل الدخول")}</button><button class="btn green sm" onclick="go('register')">${esc(b.registerBtnText||"حساب جديد")}</button>
 `}
 </div></header>`}
-function toggleDark(){dark=!dark;localStorage.setItem("frame_dark",dark?"1":"0");render()}
 function authErrorMessage(e){
   const code=String((e&&e.code)||"");
   const msg=String((e&&e.message)||"");
@@ -1276,7 +1274,8 @@ async function requestAccess(c){
     <div class="pay-proof-box">
       <h4>إثبات الدفع</h4>
       <label>رقم الموبايل أو البريد للتواصل<input name="contact" required maxlength="120" value="${esc(existingReq?.contact||session.email||"")}"></label>
-      <label>رقم المرجع / العملية (Reference Number)<input name="paymentReference" dir="ltr" maxlength="120" placeholder="مثال: 48291038472"></label>
+      <label>رقم المرجع / العملية (Reference Number)<input name="paymentReference" dir="ltr" maxlength="120" value="${esc(existingReq?.paymentReference||existingReq?.reference||"")}" placeholder="مثال: 48291038472"></label>
+      <label>رقم الموبايل المحوّل منه<input name="senderPhone" type="tel" dir="ltr" inputmode="tel" maxlength="40" value="${esc(existingReq?.senderPhone||"")}" placeholder="مثال: 010XXXXXXXX"></label>
       <label>صورة إيصال التحويل أو ماكينة فوري (Screenshot)
         <input id="payReceiptInput" type="file" accept="image/jpeg,image/png,image/webp" onchange="handleCheckoutReceiptChange(this)">
       </label>
@@ -1296,6 +1295,7 @@ async function sendRequest(form){
   const btn=$("#paySubmitBtn");
   const contact=String(form.elements.contact?.value||"").trim();
   const paymentReference=String(form.elements.paymentReference?.value||"").trim();
+  const senderPhone=String(form.elements.senderPhone?.value||"").trim();
   const paymentMethod=checkoutState.method;
   const file=checkoutState.file;
   const courseId=form.dataset.id;
@@ -1329,12 +1329,12 @@ async function sendRequest(form){
     if(btn)btn.textContent="جاري حفظ الطلب…";
     if(preview){
       const reqId=String(session.id)+"_"+String(courseId);
-      const rec={id:reqId,courseId,studentId:session.id,studentName:session.name,contact,reference:paymentReference,paymentMethod,paymentStatus:"pending_verification",paymentReference,receiptUrl,amount,createdAt:Date.now(),updatedAt:Date.now()};
+      const rec={id:reqId,courseId,studentId:session.id,studentName:session.name,contact,reference:paymentReference,paymentMethod,paymentStatus:"pending_verification",senderPhone,receiptUrl,amount,createdAt:Date.now(),updatedAt:Date.now()};
       DB.requests=(DB.requests||[]).filter(r=>r.id!==reqId);
       DB.requests.push(rec);
       save();
     }else{
-      const rec=await window.FRAME_FB.requestEnrollment(courseId,{contact,paymentMethod,paymentReference,receiptUrl,amount});
+      const rec=await window.FRAME_FB.requestEnrollment(courseId,{contact,paymentMethod,paymentReference,senderPhone,receiptUrl,amount});
       DB.requests=(DB.requests||[]).filter(r=>r.id!==rec.id);
       DB.requests.push(rec);
     }
@@ -1360,7 +1360,7 @@ function openReceiptModal(reqId){
   const r=(DB.requests||[]).find(x=>String(x.id)===String(reqId));
   const src=safeReceiptSrc(r?.receiptUrl);
   if(!src){toast("لا توجد صورة إيصال صالحة");return}
-  modal(`<div class="pay-card"><h3>معاينة إيصال التحويل</h3><div class="receipt-full-box"><img src="${esc(src)}" alt="إيصال التحويل"></div><p class="muted" style="margin:8px 0">${esc(r.studentName||"")} · ${esc(course(r.courseId)?.title||"")} · مرجع: <span dir="ltr" class="mono">${esc(r.paymentReference||r.reference||"—")}</span></p><button type="button" class="btn ghost" onclick="closeModal()">إغلاق</button></div>`);
+  modal(`<div class="pay-card"><h3>معاينة إيصال التحويل</h3><div class="receipt-full-box"><img src="${esc(src)}" alt="إيصال التحويل"></div><p class="muted" style="margin:8px 0">${esc(r.studentName||"")} · ${esc(course(r.courseId)?.title||"")} · مرجع: <span dir="ltr" class="mono">${esc(r.paymentReference||r.reference||"—")}</span>${r.senderPhone?` · محوّل من: <span dir="ltr" class="mono">${esc(r.senderPhone)}</span>`:""}</p><button type="button" class="btn ghost" onclick="closeModal()">إغلاق</button></div>`);
 }
 function pendingPanel(){
   const all=DB.requests||[];
@@ -1401,6 +1401,7 @@ function pendingPanel(){
           <b>${esc(r.studentName)} · ${esc(course(r.courseId)?.title||"كورس محذوف")}</b>
           <p class="muted" style="margin:4px 0">التواصل: <span dir="ltr">${esc(r.contact||"—")}</span></p>
           <p style="margin:4px 0">رقم المرجع: <span dir="ltr" class="mono"><b>${esc(refVal||"غير مسجل")}</b></span> ${refVal?`<button type="button" class="btn ghost sm" onclick="copyPayValue('${esc(refVal)}',this)">نسخ</button>`:""}</p>
+          ${r.senderPhone?`<p style="margin:4px 0">رقم الموبايل المحوّل منه: <span dir="ltr" class="mono"><b>${esc(r.senderPhone)}</b></span> <button type="button" class="btn ghost sm" onclick="copyPayValue('${esc(r.senderPhone)}',this)">نسخ</button></p>`:""}
           ${r.reviewNote?`<p class="muted" style="margin:4px 0">ملاحظة المراجعة: ${esc(r.reviewNote)}</p>`:""}
           ${st==="pending_verification"?`<div class="card-actions" style="margin-top:8px">
             <button type="button" class="btn green sm" onclick="openReviewModal('${esc(r.id)}',true)">تأكيد الدفع وتفعيل</button>
@@ -2010,7 +2011,7 @@ ${(DB.requests||[]).filter(r=>String(r.studentId)===String(s.id)).map(r=>{
   const stMeta=PAY_STATUS_META[st]||PAY_STATUS_META.pending_verification;
   const mMeta=r.paymentMethod&&PAY_METHOD_META[r.paymentMethod]?PAY_METHOD_META[r.paymentMethod]:null;
   const cObj=course(r.courseId);
-  return `<div class="lesson pay-student-row"><div><b>طلب اشتراك: ${esc(cObj?.title||"كورس")}</b><div class="badges" style="margin-top:4px">${mMeta?`<span class="badge ${mMeta.cls}">${esc(mMeta.label)}</span>`:""}<span class="badge ${stMeta.cls}">${esc(stMeta.label)}</span>${(r.paymentReference||r.reference)?`<span class="badge mono" dir="ltr">${esc(r.paymentReference||r.reference)}</span>`:""}</div>${r.reviewNote?`<small class="muted" style="display:block;margin-top:4px">${esc(r.reviewNote)}</small>`:""}</div>${st==="rejected"&&cObj?`<button type="button" class="btn sm" onclick="requestAccess(course('${esc(cObj.id)}'))">إعادة إرسال الإثبات</button>`:""}</div>`;
+  return `<div class="lesson pay-student-row"><div><b>طلب اشتراك: ${esc(cObj?.title||"كورس")}</b><div class="badges" style="margin-top:4px">${mMeta?`<span class="badge ${mMeta.cls}">${esc(mMeta.label)}</span>`:""}<span class="badge ${stMeta.cls}">${esc(stMeta.label)}</span>${(r.paymentReference||r.reference)?`<span class="badge mono" dir="ltr">${esc(r.paymentReference||r.reference)}</span>`:""}${r.senderPhone?`<span class="badge mono" dir="ltr">${esc(r.senderPhone)}</span>`:""}</div>${r.reviewNote?`<small class="muted" style="display:block;margin-top:4px">${esc(r.reviewNote)}</small>`:""}</div>${st==="rejected"&&cObj?`<button type="button" class="btn sm" onclick="requestAccess(course('${esc(cObj.id)}'))">إعادة إرسال الإثبات</button>`:""}</div>`;
 }).join("")}<h2 class="sec">كورساتي</h2>${isG?`<button class="btn ghost sm" onclick="syncRoleFromCloud()">تحديث الاشتراكات</button>`:""}<div class="grid">${my.map(courseCard).join("")||"<p>لسه مشتركتش في كورسات.</p>"}</div>
 <h2 class="sec">نتائجي</h2><div class="panel tbl"><table><tr><th>النوع</th><th>العنوان</th><th>النتيجة</th></tr>${DB.results.filter(r=>r.studentId==s.id).map(r=>`<tr><td>${esc(r.type)}</td><td>${esc(r.title)}</td><td>${r.score==null?"قيد التصحيح":r.score+" / "+r.total}</td></tr>`).join("")}</table></div></div>`}
 function modal(html){$("#modal").innerHTML=`<div class="overlay" onclick="if(event.target===this)closeModal()"><div class="modal-box">${html}</div></div>`}
@@ -2715,7 +2716,7 @@ function saveBranding(){
   b.greenColor=safeHex($("#b_gc").value,"#22c55e");
   b.showSupportBtn=$("#b_ssb").checked;
   b.supportBtnText=$("#b_sbt").value;
-  b.showDarkToggle=$("#b_sdt").checked;
+  b.showDarkToggle=false;
   b.showSearchBtn=$("#b_ssrh").checked;
   b.searchBtnText=$("#b_srht").value;
   b.showDemoButtons=$("#b_sdb").checked;
@@ -2914,7 +2915,6 @@ function renderBrandingEditor(){
   <div class="checks">
     <label><input type="checkbox" id="b_ful" ${b.footerUseLogo?"checked":""}> استخدام صورة اللوجو في الفوتر أيضاً</label>
     <label><input type="checkbox" id="b_ssb" ${b.showSupportBtn!==false?"checked":""}> إظهار زر الدعم العائم</label>
-    <label><input type="checkbox" id="b_sdt" ${b.showDarkToggle!==false?"checked":""}> إظهار زر الوضع الليلي</label>
     <label><input type="checkbox" id="b_ssrh" ${b.showSearchBtn!==false?"checked":""}> إظهار زر البحث</label>
     <label ${preview?"":"hidden"}><input type="checkbox" id="b_sdb" ${b.showDemoButtons!==false?"checked":""}> إظهار أزرار الدخول التجريبي</label>
   </div>
@@ -3115,7 +3115,7 @@ if(typeof window!=="undefined"){
     });
   }
 }
-function render(){document.body.classList.toggle("dark",dark);applySiteTheme();
+function render(){document.body.classList.remove("dark");try{localStorage.removeItem("frame_dark")}catch{}applySiteTheme();
 const pages={home:()=>home(),courses:()=>coursesPage(),teacher:()=>teacherPage(view.id),subject:()=>subjectPage(view.id),course:()=>coursePage(view.id),login:loginPage,register:registerPage,join:joinPage,student:studentPage,admin:adminPage,teacherPanel:teacherPanel};
 $("#app").innerHTML=renderOfflineBar()+header()+(pages[view.name]||home)()+footer()+renderPwaBanner()}
 $("#supportBtn").onclick=supportModal;
