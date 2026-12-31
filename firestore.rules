@@ -208,7 +208,7 @@ service cloud.firestore {
         && data.totalPoints is number && data.totalPoints >= 0 && data.totalPoints <= 1000
         && isBoundedStr(data.link, 1000)
         && (data.link == '' || data.link.matches('https://.*') || data.link.matches('http://.*'))
-        && data.questions is list && data.questions.size() <= 50 && (data.questions.size() == 0 || data.questions[0] is map)
+        && data.questions is list && data.questions.size() <= 50 && (data.questions.size() == 0 || (data.questions[0] is map && data.questions[0].keys().hasOnly(['text', 'options'])))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -441,6 +441,17 @@ service cloud.firestore {
       allow delete: if isValidId(assessmentId) && hasPermission('manageCourses');
     }
 
+    // ===== Assessment Answers (private: correct answers never public) =====
+    match /assessmentAnswers/{assessmentId} {
+      allow get, list: if hasPermission('manageCourses');
+      allow create, update: if isValidId(assessmentId) && hasPermission('manageCourses')
+        && incoming().keys().hasAll(['answers', 'updatedAt'])
+        && incoming().keys().hasOnly(['answers', 'updatedAt'])
+        && incoming().answers is list && incoming().answers.size() <= 50
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(assessmentId) && hasPermission('manageCourses');
+    }
+
     // ===== Forum Q&A =====
     match /forum/{postId} {
       allow get: if isValidId(postId);
@@ -479,11 +490,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'grade', 'role', 'status', 'points', 'photoURL', 'permissions', 'updatedAt'])) ||
-          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'grade', 'photoURL', 'updatedAt'])) ||
-          (isOwner(uid)
-            && incoming().points >= existing().points
-            && incoming().points <= existing().points + 40
-            && incoming().diff(existing()).affectedKeys().hasOnly(['points', 'updatedAt']))
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'grade', 'photoURL', 'updatedAt']))
         );
       allow delete: if isValidId(uid) && isAdmin();
 
@@ -597,8 +604,7 @@ service cloud.firestore {
         && (
           isAdmin() || (
             incoming().studentId == request.auth.uid && (
-              (incoming().type == 'واجب' && incoming().score == null) ||
-              (incoming().type == 'امتحان' && incoming().score is number && incoming().score >= 0 && incoming().score <= incoming().total && incoming().total <= 20)
+              incoming().score == null
             )
           )
         );

@@ -676,14 +676,11 @@ async function manualEnrollStudent(studentId, studentName, courseId) {
   }
 }
 
-async function submitExamOrHw({ courseId, type, title, score, total, answer, pointsDelta }) {
+async function submitExamOrHw({ courseId, type, title, total, answer }) {
   if (!db || !currentUser) throw new Error('Sign in required');
   const cid = safeId(courseId, 'c');
-  const delta = Math.max(0, Math.min(40, Math.round(Number(pointsDelta) || 0)));
   const resRef = doc(collection(db, 'results'));
-  const userRef = doc(db, 'users', currentUser.uid);
-  const lbRef = doc(db, 'leaderboard', currentUser.uid);
-  const newPoints = Math.min(100000, (Number(currentProfile?.points) || 0) + delta);
+  const newPoints = Number(currentProfile?.points) || 0;
 
   const batch = writeBatch(db);
   batch.set(resRef, {
@@ -692,28 +689,14 @@ async function submitExamOrHw({ courseId, type, title, score, total, answer, poi
     courseId: cid,
     type: type === 'واجب' ? 'واجب' : 'امتحان',
     title: str(title, 160),
-    score: type === 'واجب' ? null : Math.max(0, Math.min(Number(total) || 4, Number(score) || 0)),
+    score: null, // graded by teacher/admin only; client never sets a score
     total: Math.max(1, Math.min(1000, Number(total) || 4)),
     answer: str(answer || '', 3000),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
-  if (delta > 0) {
-    batch.update(userRef, {
-      points: newPoints,
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(lbRef, {
-      userId: currentUser.uid,
-      name: str(currentProfile?.name || 'طالب', 120),
-      grade: str(currentProfile?.grade || 'الثالث الثانوي', 80),
-      points: newPoints,
-      updatedAt: serverTimestamp(),
-    });
-  }
   try {
     await batch.commit();
-    if (currentProfile && delta > 0) currentProfile.points = newPoints;
     return { id: resRef.id, newPoints };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'results');
@@ -1507,14 +1490,45 @@ async function editResultDoc(id, data) {
 }
 
 function normalizeAssessmentQuestions(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw.slice(0, 50).map((q) => ({
-    text: str(q?.text || '', 500).trim(),
-    options: Array.isArray(q?.options)
+  if (!Array.isArray(raw)) return { questions: [], answers: [] };
+  const questions = [];
+  const answers = [];
+  for (const q of raw.slice(0, 50)) {
+    const text = str(q?.text || '', 500).trim();
+    const options = Array.isArray(q?.options)
       ? q.options.slice(0, 6).map((o) => str(o || '', 200).trim()).filter(Boolean)
-      : [],
-    correct: Math.max(0, Math.min(5, Number(q?.correct) || 0)),
-  })).filter((q) => q.text && q.options.length >= 2);
+      : [];
+    if (!text || options.length < 2) continue;
+    questions.push({ text, options }); // public: no correct answer
+    answers.push(Math.max(0, Math.min(options.length - 1, Number(q?.correct) || 0)));
+  }
+  return { questions, answers };
+}
+
+async function loadAssessmentAnswers(id) {
+  if (!db || !hasPermission('manageCourses')) return null;
+  const snap = await getDoc(doc(db, 'assessmentAnswers', String(id)));
+  return snap.exists() ? (snap.data().answers || []) : null;
+}
+
+// One-time migration (admin, from browser console: FRAME_FB.migrateAssessmentAnswers()):
+// moves legacy `correct` fields out of public assessments into assessmentAnswers.
+async function migrateAssessmentAnswers() {
+  if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
+  const snap = await getDocs(collection(db, 'assessments'));
+  let migrated = 0;
+  for (const d of snap.docs) {
+    const data = d.data();
+    const qs = Array.isArray(data.questions) ? data.questions : [];
+    if (!qs.some((q) => q && 'correct' in q)) continue;
+    const { questions, answers } = normalizeAssessmentQuestions(qs);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'assessmentAnswers', d.id), { answers, updatedAt: serverTimestamp() });
+    batch.update(doc(db, 'assessments', d.id), { questions, updatedAt: serverTimestamp() });
+    await batch.commit();
+    migrated += 1;
+  }
+  return migrated;
 }
 
 async function createAssessment(data) {
@@ -1530,12 +1544,18 @@ async function createAssessment(data) {
     dueDate: str(data.dueDate || '', 80).trim(),
     totalPoints: Math.max(0, Math.min(1000, Number(data.totalPoints) || 0)),
     link,
-    questions: normalizeAssessmentQuestions(data.questions),
+    questions: normalizeAssessmentQuestions(data.questions).questions,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
   try {
-    await setDoc(doc(db, 'assessments', id), payload);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'assessments', id), payload);
+    batch.set(doc(db, 'assessmentAnswers', id), {
+      answers: normalizeAssessmentQuestions(data.questions).answers,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `assessments/${id}`);
@@ -1554,9 +1574,19 @@ async function updateAssessment(id, data) {
   if (data.dueDate !== undefined) payload.dueDate = str(data.dueDate || '', 80).trim();
   if (data.totalPoints !== undefined) payload.totalPoints = Math.max(0, Math.min(1000, Number(data.totalPoints) || 0));
   if (link !== undefined) payload.link = link;
-  if (data.questions !== undefined) payload.questions = normalizeAssessmentQuestions(data.questions);
+  if (data.questions !== undefined) payload.questions = normalizeAssessmentQuestions(data.questions).questions;
   try {
-    await updateDoc(doc(db, 'assessments', String(id)), payload);
+    if (data.questions !== undefined) {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'assessments', String(id)), payload);
+      batch.set(doc(db, 'assessmentAnswers', String(id)), {
+        answers: normalizeAssessmentQuestions(data.questions).answers,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } else {
+      await updateDoc(doc(db, 'assessments', String(id)), payload);
+    }
     return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `assessments/${id}`);
@@ -1667,6 +1697,8 @@ async function init() {
       editResultDoc,
       createAssessment,
       updateAssessment,
+      loadAssessmentAnswers,
+      migrateAssessmentAnswers,
       updateDocStatus,
     };
     window.FRAME_FB = api;

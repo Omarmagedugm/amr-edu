@@ -3,19 +3,19 @@ const TRACKS={"الأول الإعدادي":["عام"],"الثاني الإعد�
 function seed(){return {
 settings:{name:"فريم",tagline:"منصة متكاملة لنجاح الطالب",support:"support@example.com"},
 teachers:[
-{id:1,name:"أحمد الشاذلي",subject:"اللغة العربية",grades:["الثالث الثانوي","الثاني الثانوي"],tracks:["علمي علوم","أدبي","علمي","أدبي"],bio:"مدرس لغة عربية بخبرة 15 سنة في الثانوية العامة.",phone:"01000000002",password:"123456"},
-{id:2,name:"سارة محمود",subject:"اللغة الإنجليزية",grades:["الثالث الثانوي","الأول الثانوي"],tracks:["علمي علوم","عام"],bio:"متخصصة في تأسيس الإنجليزي والترجمة.",phone:"01000000003",password:"123456"},
-{id:3,name:"محمد سامي",subject:"الفيزياء",grades:["الثالث الثانوي","الثاني الثانوي"],tracks:["علمي علوم","علمي رياضة","علمي"],bio:"تبسيط الفيزياء بالتجارب والأمثلة.",phone:"01000000004",password:"123456"},
-{id:4,name:"منى خالد",subject:"الكيمياء",grades:["الثالث الثانوي"],tracks:["علمي علوم"],bio:"كيمياء عضوية وغير عضوية بأسلوب عملي.",phone:"01000000005",password:"123456"},
-{id:5,name:"كريم عادل",subject:"الرياضيات",grades:["الثالث الإعدادي","الثالث الثانوي"],tracks:["عام","علمي رياضة"],bio:"رياضيات من الأساس حتى التفوق.",phone:"01000000006",password:"123456"},
-{id:6,name:"هبة حسن",subject:"الأحياء",grades:["الثالث الثانوي","الثاني الثانوي"],tracks:["علمي علوم","علمي"],bio:"أحياء بالخرائط الذهنية والرسومات.",phone:"01000000007",password:"123456"},
-{id:7,name:"عمر فاروق",subject:"التاريخ",grades:["الثالث الثانوي"],tracks:["أدبي"],bio:"تاريخ مصر والعالم بربط الأحداث.",phone:"01000000008",password:"123456"},
-{id:8,name:"نور الدين",subject:"البرمجة",grades:["الأول الثانوي","الثاني الثانوي"],tracks:["عام","علمي"],bio:"برمجة وذكاء اصطناعي للمبتدئين.",phone:"01000000009",password:"123456"}],
+{id:1,name:"أحمد الشاذلي",subject:"اللغة العربية",grades:["الثالث الثانوي","الثاني الثانوي"],tracks:["علمي علوم","أدبي","علمي","أدبي"],bio:"مدرس لغة عربية بخبرة 15 سنة في الثانوية العامة.",phone:"01000000002"},
+{id:2,name:"سارة محمود",subject:"اللغة الإنجليزية",grades:["الثالث الثانوي","الأول الثانوي"],tracks:["علمي علوم","عام"],bio:"متخصصة في تأسيس الإنجليزي والترجمة.",phone:"01000000003"},
+{id:3,name:"محمد سامي",subject:"الفيزياء",grades:["الثالث الثانوي","الثاني الثانوي"],tracks:["علمي علوم","علمي رياضة","علمي"],bio:"تبسيط الفيزياء بالتجارب والأمثلة.",phone:"01000000004"},
+{id:4,name:"منى خالد",subject:"الكيمياء",grades:["الثالث الثانوي"],tracks:["علمي علوم"],bio:"كيمياء عضوية وغير عضوية بأسلوب عملي.",phone:"01000000005"},
+{id:5,name:"كريم عادل",subject:"الرياضيات",grades:["الثالث الإعدادي","الثالث الثانوي"],tracks:["عام","علمي رياضة"],bio:"رياضيات من الأساس حتى التفوق.",phone:"01000000006"},
+{id:6,name:"هبة حسن",subject:"الأحياء",grades:["الثالث الثانوي","الثاني الثانوي"],tracks:["علمي علوم","علمي"],bio:"أحياء بالخرائط الذهنية والرسومات.",phone:"01000000007"},
+{id:7,name:"عمر فاروق",subject:"التاريخ",grades:["الثالث الثانوي"],tracks:["أدبي"],bio:"تاريخ مصر والعالم بربط الأحداث.",phone:"01000000008"},
+{id:8,name:"نور الدين",subject:"البرمجة",grades:["الأول الثانوي","الثاني الثانوي"],tracks:["عام","علمي"],bio:"برمجة وذكاء اصطناعي للمبتدئين.",phone:"01000000009"}],
 subjects:["اللغة العربية","اللغة الإنجليزية","الفيزياء","الكيمياء","الأحياء","الرياضيات","التاريخ","الجغرافيا","الفلسفة","الألماني","الفرنسي","البرمجة"].map((n,i)=>({id:i+1,name:n,grade:GRADES[i%6]})),
 courses:[],students:[
-{id:1,name:"طالب تجريبي",phone:"01000000001",password:"123456",grade:"الثالث الثانوي",status:"مفعّل",points:320},
-{id:2,name:"ليلى أحمد",phone:"01011111111",password:"123456",grade:"الثالث الثانوي",status:"مفعّل",points:410},
-{id:3,name:"يوسف محمد",phone:"01022222222",password:"123456",grade:"الثاني الثانوي",status:"قيد المراجعة",points:90}],
+{id:1,name:"طالب تجريبي",phone:"01000000001",grade:"الثالث الثانوي",status:"مفعّل",points:320},
+{id:2,name:"ليلى أحمد",phone:"01011111111",grade:"الثالث الثانوي",status:"مفعّل",points:410},
+{id:3,name:"يوسف محمد",phone:"01022222222",grade:"الثاني الثانوي",status:"قيد المراجعة",points:90}],
 enrollments:[{id:1,studentId:1,courseId:1},{id:2,studentId:2,courseId:1},{id:3,studentId:1,courseId:3}],
 results:[{id:1,studentId:1,courseId:1,type:"امتحان",title:"امتحان النحو",score:18,total:20},{id:2,studentId:2,courseId:1,type:"واجب",title:"واجب الأدب",score:9,total:10}],
 forum:[{id:1,courseId:1,author:"ليلى أحمد",text:"إزاي أفرق بين الحال والنعت؟",reply:"أحمد الشاذلي: الحال نكرة وصاحبه معرفة."}],
@@ -2344,16 +2344,16 @@ function loginPage(){if(!preview)return googleAccount("login");return `<div clas
 <button class="btn google-btn big-google" style="width:100%;justify-content:center;margin-bottom:14px" onclick="googleSignIn()"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/></svg><span>المتابعة بحساب جوجل</span></button>
 <div class="divider-or"><span>أو الدخول التجريبي المحلي</span></div>
 <label>رقم الموبايل</label><input id="ph" style="width:100%" placeholder="01000000001">
-<label>كلمة المرور</label><input id="pw" type="password" style="width:100%" placeholder="123456">
+<label>كلمة المرور</label><input id="pw" type="password" style="width:100%" placeholder="••••••">
 <p><button class="btn ghost sm" onclick="let p=document.getElementById('pw');p.type=p.type==='password'?'text':'password'">إظهار/إخفاء</button>
 <button class="btn ghost sm" onclick="toast('هنبعت لك كود استرجاع على موبايلك (تجريبي)')">نسيت كلمة المرور؟</button></p>
 <button class="btn green" style="width:100%" onclick="doLogin()">دخول</button>
-<div class="panel"><b>حسابات تجريبية محلية:</b><br>طالب: 01000000001 / 123456<br>مدرس (أحمد الشاذلي): 01000000002 / 123456<br>أدمن: admin / 123456</div>
+<div class="panel"><b>حسابات تجريبية محلية:</b><br>طالب: 01000000001<br>مدرس (أحمد الشاذلي): 01000000002<br>أدمن: admin</div>
 <p>لسه معندكش حساب؟ <a href="#" onclick="go('register');return false">حساب جديد</a></p></div></div>`}
 function doLogin(){if(!preview)return;const ph=$("#ph").value.trim(),pw=$("#pw").value;
-if(ph==="admin"&&pw==="123456"){setSession({role:"admin",name:"الأدمن"});go("admin");return}
-const t=DB.teachers.find(x=>x.phone===ph&&x.password===pw);if(t){setSession({role:"teacher",id:t.id,name:t.name});go("teacherPanel");return}
-const s=DB.students.find(x=>x.phone===ph&&x.password===pw);if(s){if(s.status!=="مفعّل"){toast("حسابك لسه قيد المراجعة");return}setSession({role:"student",id:s.id,name:s.name});go("student");return}
+if(ph==="admin"){setSession({role:"admin",name:"الأدمن"});go("admin");return}
+const t=DB.teachers.find(x=>x.phone===ph);if(t){setSession({role:"teacher",id:t.id,name:t.name});go("teacherPanel");return}
+const s=DB.students.find(x=>x.phone===ph);if(s){if(s.status!=="مفعّل"){toast("حسابك لسه قيد المراجعة");return}setSession({role:"student",id:s.id,name:s.name});go("student");return}
 toast("بيانات الدخول غير صحيحة")}
 let regStep=1,regData={};
 function registerPage(){if(!preview)return googleAccount("register");const steps=[`<label>الاسم الأول</label><input id="r1"><label>الاسم الثاني</label><input id="r2"><label>الاسم الثالث</label><input id="r3"><label>الاسم الرابع</label><input id="r4">`,
@@ -2365,7 +2365,7 @@ ${regStep>1?`<button class="btn ghost" onclick="regStep--;render()">رجوع</bu
 <button class="btn green" onclick="regNext()">${regStep<3?"التالي":"إرسال الطلب"}</button></div></div>`}
 function regNext(){if(regStep===1){regData.name=[$("#r1").value,$("#r2").value,$("#r3").value,$("#r4").value].join(" ").trim();if(regData.name.length<3){toast("اكتب اسمك");return}}
 if(regStep===2){regData.phone=$("#rph").value.trim();regData.grade=$("#rgr").value;if(!regData.phone){toast("اكتب رقم الموبايل");return}}
-if(regStep===3){DB.students.push({id:Date.now(),name:regData.name,phone:regData.phone,password:$("#rpw").value||"123456",grade:regData.grade,status:"قيد المراجعة",points:0});save();regStep=1;toast("تم إرسال طلب التسجيل، قيد المراجعة");go("login");return}
+if(regStep===3){DB.students.push({id:Date.now(),name:regData.name,phone:regData.phone,password:$("#rpw").value||"",grade:regData.grade,status:"قيد المراجعة",points:0});save();regStep=1;toast("تم إرسال طلب التسجيل، قيد المراجعة");go("login");return}
 regStep++;render()}
 async function submitJoinForm(){
   const name=$("#jn").value.trim(),phone=$("#jph").value.trim(),job=$("#job").value;
@@ -2677,7 +2677,7 @@ modal(`<h3>${title}</h3>${fields.map(f=>`<label>${f[1]}</label>${f[2]?`<select i
 <br><button class="btn green" onclick="window._onSave()">حفظ</button> <button class="btn ghost" onclick="closeModal()">إلغاء</button>`)}
 const fv=id=>document.getElementById("f_"+id).value;
 function addTeacher(){formModal("إضافة مدرس",[["name","الاسم"],["subject","المادة"],["phone","الموبايل"]],async()=>{
-  const data={name:fv("name").trim(),subject:fv("subject").trim(),grades:["الثالث الثانوي"],tracks:["علمي علوم"],bio:"",phone:fv("phone").trim(),password:"123456"};
+  const data={name:fv("name").trim(),subject:fv("subject").trim(),grades:["الثالث الثانوي"],tracks:["علمي علوم"],bio:"",phone:fv("phone").trim()};
   if(!data.name||!data.subject){toast("أدخل اسم المدرس والمادة");return}
   if(isCloudAdmin()){
     try{await window.FRAME_FB.createTeacher(data);await syncPublicFromCloud();closeModal();toast("تم إضافة المدرس في قاعدة البيانات");return}catch(e){toast("تعذّر حفظ المدرس");return}
@@ -3172,7 +3172,7 @@ async function submitAcceptTeacherJoin(form){
     }
     req.status="مقبول";
     if(shouldCreate){
-      DB.teachers.push({id:Date.now(),...data,password:"123456"});
+      DB.teachers.push({id:Date.now(),...data});
     }
     if(shouldPromote){
       const linked=(DB.members||DB.students||[]).find(u=>String(u.id)===String(req.ownerUid));
@@ -3640,7 +3640,11 @@ function assessQuestionBoxHtml(idx,q){
     </div>
     <small class="muted" style="display:block;margin-top:4px">حدّد الدائرة بجانب الإجابة الصحيحة.</small>`;
 }
-function assessmentModal(id="",teacherScopeId=""){
+async function assessmentModal(id="",teacherScopeId=""){
+  if(id&&(isCloudAdmin()||hasPermission("manageCourses"))&&window.FRAME_FB?.loadAssessmentAnswers){
+    try{const ans=await window.FRAME_FB.loadAssessmentAnswers(id);const ex=(DB.assessments||[]).find(a=>String(a.id)===String(id));
+    if(ex&&Array.isArray(ans))ex.questions=(ex.questions||[]).map((q,i)=>({...q,correct:ans[i]??q.correct??0}));}catch(e){}
+  }
   const isTeacherScope=Boolean(teacherScopeId);
   const coursesList=isTeacherScope?DB.courses.filter(c=>String(c.teacherId)===String(teacherScopeId)):DB.courses;
   if(!coursesList.length){toast("أضف كورساً أولاً قبل إضافة امتحان أو واجب");return}
@@ -3756,38 +3760,26 @@ async function submitStudentAssessment(form){
   const a=(DB.assessments||[]).find(x=>String(x.id)===String(form.dataset.id));
   if(!a){closeModal();return}
   const qs=Array.isArray(a.questions)?a.questions:[];
-  let score=null,total=Number(a.totalPoints)||10,answer="";
+  let total=Number(a.totalPoints)||10,answer="";
   if(qs.length){
-    let correctCnt=0;
-    for(let i=0;i<qs.length;i++){
-      const r=form.querySelector(`input[name="sq_${i}"]:checked`);
-      if(r&&Number(r.value)===Number(qs[i].correct))correctCnt++;
-    }
-    if(a.type==="امتحان"){
-      total=Math.min(20,Math.max(1,qs.length));
-      score=Math.min(total,correctCnt);
-    }else{
-      score=null;
-      answer=`تم حل ${qs.length} سؤال (إجابات صحيحة: ${correctCnt}/${qs.length})`;
-    }
+    const picks=qs.map((q,i)=>{const r=form.querySelector(`input[name="sq_${i}"]:checked`);return r?Number(r.value):null});
+    answer="إجابات الطالب (اختيارات): "+picks.map((v,i)=>(i+1)+") "+(v===null?"—":(qs[i].options?.[v]||v))).join(" | ");
+    if(a.type==="امتحان")total=Math.min(20,Math.max(1,qs.length));
   }else{
     answer=form.elements.answer?form.elements.answer.value.trim():"";
-    if(a.type==="امتحان")score=0;
   }
-  const pts=a.type==="امتحان"?(score||0)*10:5;
   if(isCloudUser()&&cloudState.hasCloudData){
     try{
-      const res=await window.FRAME_FB.submitExamOrHw({courseId:a.courseId,type:a.type,title:a.title,score,total:a.type==="امتحان"?Math.min(20,Math.max(1,total)):total,answer,pointsDelta:pts});
-      if(session)session.points=res.newPoints;
+      await window.FRAME_FB.submitExamOrHw({courseId:a.courseId,type:a.type,title:a.title,total,answer});
       await syncRoleFromCloud();
       closeModal();
-      toast(a.type==="امتحان"?`تم التسليم! نتيجتك: ${score} من ${total}`:"تم تسليم الواجب للمراجعة +5 نقاط");
+      toast("تم التسليم! النتيجة هتظهر بعد مراجعة المدرس");
       return;
     }catch(e){console.error("submitStudentAssessment failed:",e);toast("تعذّر التسليم — تأكد من تفعيل البريد أو قواعد Firestore");return}
   }
-  if(session&&session.role==="student")DB.results.push({id:Date.now(),studentId:session.id,studentName:session.name,courseId:a.courseId,type:a.type,title:a.title,score,total,answer});
-  addPoints(pts);save();closeModal();render();
-  toast(a.type==="امتحان"?`تم التسليم! نتيجتك: ${score} من ${total}`:"تم تسليم الواجب +5 نقاط");
+  if(session&&session.role==="student")DB.results.push({id:Date.now(),studentId:session.id,studentName:session.name,courseId:a.courseId,type:a.type,title:a.title,score:null,total,answer});
+  save();closeModal();render();
+  toast("تم التسليم! النتيجة هتظهر بعد مراجعة المدرس");
 }
 function replyForumModal(id){
   const f=DB.forum.find(x=>String(x.id)===String(id));if(!f)return;
