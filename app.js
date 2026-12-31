@@ -179,7 +179,7 @@ function ensureCloudReady(){
     fbImportPromise=new Promise((resolve)=>{
       const done=()=>resolve(isCloudReady());
       window.addEventListener("frame-fb-ready",done,{once:true});
-      import("./firebase-client.js?v=20261229l").catch(()=>{
+      import("./firebase-client.js?v=20261231c").catch(()=>{
         fbImportPromise=null;
         if(!cloudState.loaded){cloudState.failed=true;render()}
         resolve(false);
@@ -213,7 +213,7 @@ let paymentSettingsState=null,paymentSettingsLoaded=false,checkoutState={courseI
 const DEFAULT_PAY_SETTINGS={instapayEnabled:false,instapayIpa:"",instapayPhone:"",walletEnabled:false,walletNumbers:[],fawryEnabled:false,fawryCodeOrPhone:"",fawryInstructions:""};
 const PAY_WALLET_PRESETS=["فودافون كاش","اتصالات كاش","أورنج كاش","وي باي","محفظة بنكية"];
 const PAY_METHOD_META={instapay:{label:"InstaPay",cls:"pm-instapay"},wallet:{label:"محفظة إلكترونية",cls:"pm-wallet"},fawry:{label:"فوري",cls:"pm-fawry"}};
-const PAY_STATUS_META={pending_verification:{label:"قيد المراجعة",cls:"ps-pending"},paid:{label:"مدفوع ومؤكّد",cls:"ps-paid"},rejected:{label:"مرفوض",cls:"ps-rejected"}};
+const PAY_STATUS_META={pending_verification:{label:"قيد المراجعة",cls:"ps-pending"},paid:{label:"تم الاشتراك",cls:"ps-paid"},rejected:{label:"مرفوض",cls:"ps-rejected"}};
 const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const safeHex=(c,fb)=>/^#[0-9a-fA-F]{3,8}$/.test(String(c||"").trim())?String(c).trim():fb;
 function safeUrl(u){const v=String(u||"").trim();if(!v)return"";if(v.startsWith("/")||v.startsWith("#"))return v;try{const p=new URL(v);return["https:","http:","mailto:","tel:"].includes(p.protocol)?v:""}catch(e){return""}}
@@ -274,7 +274,7 @@ ${renderPwaInstallBtn("header")}
 ${u?`<span class="hello">أهلًا، ${esc(u.name)} (${u.role==="admin"?"أدمن":u.role==="teacher"?"مدرس":"طالب"})</span>
 ${u.role==="admin"?`<button class="btn green sm admin-hdr-btn" aria-label="لوحة تحكم الأدمن" title="لوحة تحكم الأدمن" onclick="go('admin')"><svg class="admin-gear-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="admin-btn-label">لوحة تحكم الأدمن</span></button>`:""}
 ${u.role==="teacher"?`<button class="btn green sm" onclick="go('teacherPanel')">لوحة تحكم المدرس</button>`:""}
-${u.role==="student"?`<button class="btn green sm" onclick="go('student')">حسابي</button>`:""}
+${u.role==="student"?`${renderStudentNotifBell()}<button class="btn green sm" onclick="go('student')">حسابي</button>`:""}
 <button class="btn darkb sm" onclick="logout()">خروج</button>`
 :`<button class="btn darkb sm signin" onclick="go('login')">${esc(b.loginBtnText||"تسجيل الدخول")}</button><button class="btn green sm" onclick="go('register')">${esc(b.registerBtnText||"حساب جديد")}</button>
 `}
@@ -436,6 +436,7 @@ async function syncRoleFromCloud(){
   if(!isCloudUser())return;
   try{
     const r=await window.FRAME_FB.loadRoleData();
+    const prevNotifs=session?.role==="student"?new Set(getUnreadStudentNotifications().map(n=>n.id)):new Set();
     DB.requests=r.requests||[];
     if(r.requestsUnavailable)toast("تعذّر تحميل طلبات التفعيل. راجع قواعد Firebase");
     if(Array.isArray(r.enrollments))DB.enrollments=r.enrollments;
@@ -450,10 +451,156 @@ async function syncRoleFromCloud(){
       DB.join=r.join;
     }
     render();
+    if(session?.role==="student")notifyNewStudentEnrollments(prevNotifs);
   }catch(e){
     toast("تعذّر تحميل بيانات الحساب. حاول مرة أخرى");
     console.error("Cloud role load failed:",e);
   }
+}
+function isStudentEnrolled(studentId,courseId){
+  const sid=String(studentId||""),cid=String(courseId||"");
+  if(!sid||!cid)return false;
+  return (DB.enrollments||[]).some(e=>String(e.studentId)===sid&&String(e.courseId)===cid);
+}
+function notifSeenKey(uid){return "frame_seen_notifs_"+String(uid||"anon")}
+function getSeenNotifSet(){
+  if(!session?.id)return new Set();
+  try{const arr=JSON.parse(localStorage.getItem(notifSeenKey(session.id))||"[]");return new Set(Array.isArray(arr)?arr:[])}catch{return new Set()}
+}
+function saveSeenNotifSet(set){
+  if(!session?.id)return;
+  try{localStorage.setItem(notifSeenKey(session.id),JSON.stringify([...set].slice(-200)))}catch{}
+}
+function buildStudentNotifications(){
+  if(!session||session.role!=="student")return [];
+  const sid=String(session.id);
+  const seen=getSeenNotifSet();
+  const list=[];
+  const enrolledCourseIds=new Set();
+  (DB.enrollments||[]).forEach(e=>{
+    if(String(e.studentId)!==sid)return;
+    const cid=String(e.courseId||"");
+    if(!cid||enrolledCourseIds.has(cid))return;
+    enrolledCourseIds.add(cid);
+    const cObj=course(cid);
+    const title=cObj?.title||"الكورس";
+    const req=(DB.requests||[]).find(r=>String(r.studentId)===sid&&String(r.courseId)===cid&&(r.paymentStatus==="paid"||r.paymentStatus==="approved"));
+    const id="enroll_"+cid;
+    const ts=e.createdAt||req?.reviewedAt||req?.createdAt||null;
+    list.push({
+      id,
+      kind:"enrolled",
+      courseId:cid,
+      title:`تم الاشتراك في كورس «${title}»`,
+      text:req?"تم تأكيد الدفع وتفعيل الكورس في حسابك. يمكنك البدء في المشاهدة الآن.":"تم تفعيل الكورس في حسابك بنجاح. يمكنك الدخول إلى الدروس الآن.",
+      dateStr:formatPayDate(ts),
+      unread:!seen.has(id)
+    });
+  });
+  (DB.requests||[]).forEach(r=>{
+    if(String(r.studentId)!==sid)return;
+    const cid=String(r.courseId||"");
+    const cObj=course(cid);
+    const title=cObj?.title||"الكورس";
+    const st=r.paymentStatus||"pending_verification";
+    if((st==="paid"||st==="approved")&&!enrolledCourseIds.has(cid)){
+      const id="paid_"+cid;
+      list.push({
+        id,
+        kind:"enrolled",
+        courseId:cid,
+        title:`تم تأكيد دفع كورس «${title}»`,
+        text:"تم قبول طلب الدفع الخاص بك وتفعيل الاشتراك في الكورس.",
+        dateStr:formatPayDate(r.reviewedAt||r.createdAt),
+        unread:!seen.has(id)
+      });
+    }else if(st==="rejected"){
+      const id="rej_"+String(r.id)+"_"+String(r.reviewedAt?.seconds||r.reviewedAt||"");
+      list.push({
+        id,
+        kind:"rejected",
+        courseId:cid,
+        title:`تم رفض طلب الاشتراك في كورس «${title}»`,
+        text:r.reviewNote?`السبب: ${r.reviewNote}`:"يرجى مراجعة بيانات التحويل وإعادة إرسال إثبات الدفع.",
+        dateStr:formatPayDate(r.reviewedAt||r.updatedAt||r.createdAt),
+        unread:!seen.has(id)
+      });
+    }
+  });
+  return list;
+}
+function getUnreadStudentNotifications(){
+  return buildStudentNotifications().filter(n=>n.unread);
+}
+function notifyNewStudentEnrollments(prevUnreadIds){
+  const unread=getUnreadStudentNotifications();
+  const fresh=unread.filter(n=>!prevUnreadIds||!prevUnreadIds.has(n.id));
+  if(!fresh.length)return;
+  const first=fresh[0];
+  if(first.kind==="enrolled")toast(`🎉 ${first.title}`);
+  else toast(`⚠ ${first.title}`);
+}
+function markNotificationRead(id,openCourseId=""){
+  const seen=getSeenNotifSet();
+  if(id)seen.add(String(id));
+  saveSeenNotifSet(seen);
+  if(openCourseId){closeModal();go("course",openCourseId);return}
+  render();
+}
+function markAllNotificationsRead(){
+  const seen=getSeenNotifSet();
+  buildStudentNotifications().forEach(n=>seen.add(n.id));
+  saveSeenNotifSet(seen);
+  render();
+}
+function renderStudentNotifBell(){
+  if(!session||session.role!=="student")return "";
+  const unreadCnt=getUnreadStudentNotifications().length;
+  return `<button type="button" class="btn ghost sm notif-bell-btn" aria-label="الإشعارات" title="الإشعارات" onclick="openNotificationsModal()">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+    ${unreadCnt?`<span class="notif-dot">${unreadCnt>9?"9+":unreadCnt}</span>`:""}
+  </button>`;
+}
+function openNotificationsModal(){
+  const list=buildStudentNotifications();
+  const unreadCnt=list.filter(n=>n.unread).length;
+  modal(`<div class="pay-card">
+    <div class="sec-head" style="margin-bottom:8px">
+      <h3>الإشعارات ${unreadCnt?`<span class="badge red">${unreadCnt} جديد</span>`:""}</h3>
+      ${unreadCnt?`<button type="button" class="btn ghost sm" onclick="markAllNotificationsRead();openNotificationsModal()">تحديد الكل كمقروء</button>`:""}
+    </div>
+    ${list.length?list.map(n=>`<div class="lesson ${n.unread?"notif-item-unread":""}" style="margin-bottom:8px">
+      <div style="width:100%">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px">
+          <b>${n.kind==="enrolled"?"🎉 ":"⚠ "}${esc(n.title)}</b>
+          ${n.dateStr?`<small class="muted">${esc(n.dateStr)}</small>`:""}
+        </div>
+        <p style="margin:4px 0 8px;font-size:13px">${esc(n.text)}</p>
+        <div class="card-actions" style="gap:6px">
+          ${n.kind==="enrolled"&&n.courseId?`<button type="button" class="btn green sm" onclick="markNotificationRead('${esc(n.id)}','${esc(n.courseId)}')">افتح الكورس ←</button>`:""}
+          ${n.kind==="rejected"&&n.courseId&&course(n.courseId)?`<button type="button" class="btn sm" onclick="markNotificationRead('${esc(n.id)}');requestAccess(course('${esc(n.courseId)}'))">إعادة إرسال الإثبات</button>`:""}
+          ${n.unread?`<button type="button" class="btn ghost sm" onclick="markNotificationRead('${esc(n.id)}');openNotificationsModal()">تمت القراءة</button>`:""}
+        </div>
+      </div>
+    </div>`).join(""):`<p class="muted" style="text-align:center;padding:16px">لا توجد إشعارات حالياً.</p>`}
+    <div class="card-actions" style="margin-top:10px">
+      <button type="button" class="btn ghost" onclick="closeModal()">إغلاق</button>
+    </div>
+  </div>`);
+}
+let studentLiveActiveFor="";
+function startStudentLiveSync(){
+  if(preview||!isCloudUser()||!window.FRAME_FB?.subscribeStudentUpdates)return;
+  if(session?.role!=="student")return;
+  if(studentLiveActiveFor===session.id)return;
+  studentLiveActiveFor=session.id;
+  window.FRAME_FB.subscribeStudentUpdates(({enrollments,requests})=>{
+    const prevUnread=new Set(getUnreadStudentNotifications().map(n=>n.id));
+    if(Array.isArray(enrollments))DB.enrollments=enrollments;
+    if(Array.isArray(requests))DB.requests=requests;
+    render();
+    notifyNewStudentEnrollments(prevUnread);
+  });
 }
 async function seedCloudNow(){
   if(!isCloudAdmin()){toast("سجّل دخولك بحساب الأدمن أولاً");return}
@@ -685,7 +832,7 @@ function mediaPlayer(source){
 async function playLesson(courseId,index){
   const lesson=course(courseId)?.lessons[index];
   if(!lesson)return;
-  if(!isCloudAdmin()&&!DB.enrollments.some(e=>e.studentId===session?.id && e.courseId==courseId)){
+  if(!isCloudAdmin()&&!isStudentEnrolled(session?.id,courseId)){
     toast("اشترك في الكورس أولاً لفتح الدرس");return;
   }
   modal(`<p id="loadingVideo">${lesson.pdf?"جاري تحميل ملف PDF…":"جاري تحميل الفيديو…"}</p>`);
@@ -1422,7 +1569,7 @@ function findPaymentRequestFor(studentId,courseId){
   const sid=String(studentId||""),cid=String(courseId||"");
   const matches=(DB.requests||[]).filter(r=>String(r.studentId)===sid&&String(r.courseId)===cid);
   if(!matches.length)return null;
-  const approved=matches.find(r=>r.paymentStatus==="approved");
+  const approved=matches.find(r=>r.paymentStatus==="paid"||r.paymentStatus==="approved");
   return approved||matches[matches.length-1];
 }
 function getStudentEnrollmentDetails(studentId){
@@ -1663,8 +1810,18 @@ async function confirmReviewRequest(id,approve,note){
     await window.FRAME_FB.reviewEnrollment(id,approve,note);
     closeModal();
     await syncRoleFromCloud();
-    toast(approve?"تم تأكيد الدفع وتفعيل الاشتراك":"تم رفض الطلب");
-  }catch{toast("تعذّرت المراجعة، حدّث القائمة")}
+    toast(approve?"تم تأكيد الدفع وتفعيل الاشتراك للطالب":"تم رفض الطلب");
+  }catch(e){
+    console.error("reviewEnrollment failed:",e);
+    const raw=String(e?.message||e?.code||"");
+    if(raw.includes("permission-denied")||raw.includes("Missing or insufficient permissions")){
+      toast("لا توجد صلاحية أو قواعد Firestore غير محدثة — انشر ملف firestore.rules في Firebase Console");
+    }else if(raw.includes("Request unavailable")){
+      toast("الطلب غير موجود أو تم حذفه — حدّث القائمة");
+    }else{
+      toast("تعذّرت مراجعة الطلب — تحقق من الاتصال وقواعد Firestore");
+    }
+  }
 }
 function renderPaymentSettingsAdmin(){
   if(!paymentSettingsLoaded&&!preview){
@@ -1775,15 +1932,24 @@ async function savePaymentSettingsAction(){
     if(btn){btn.disabled=false;btn.textContent="حفظ إعدادات الدفع"}
   }
 }
-function courseCard(c){const t=teacher(c.teacherId);return `<div class="card course-card"><div class="cover ${coverTone(c.id)}">${bookmark(c)}${coverArt(c)}<span class="cover-sub">${esc(c.subject)}</span><span class="cover-pkg">${esc(c.pkg)}</span></div>
-<div class="badges">${c.mandatory?'<span class="badge red">كورس إلزامي</span>':'<span class="badge grn">مرن</span>'}<span class="badge">${esc(c.grade)}</span></div>
+function courseCard(c){
+  const t=teacher(c.teacherId);
+  const enrolled=session&&session.role==="student"&&isStudentEnrolled(session.id,c.id);
+  const req=session&&session.role==="student"?(DB.requests||[]).find(r=>String(r.studentId)===String(session.id)&&String(r.courseId)===String(c.id)):null;
+  const reqStatus=enrolled?"paid":(req?(req.paymentStatus||"pending_verification"):"");
+  return `<div class="card course-card"><div class="cover ${coverTone(c.id)}">${bookmark(c)}${coverArt(c)}<span class="cover-sub">${esc(c.subject)}</span><span class="cover-pkg">${esc(c.pkg)}</span></div>
+<div class="badges">${c.mandatory?'<span class="badge red">كورس إلزامي</span>':'<span class="badge grn">مرن</span>'}<span class="badge">${esc(c.grade)}</span>${enrolled?'<span class="badge grn">تم الاشتراك ✓</span>':reqStatus==="pending_verification"?'<span class="badge ps-pending">قيد المراجعة</span>':reqStatus==="rejected"?'<span class="badge ps-rejected">مرفوض</span>':""}</div>
 <h3><a href="#" onclick="go('course','${esc(c.id)}');return false">${esc(c.title)}</a></h3><div class="muted">👨‍🏫 ${esc(t?t.name:"")} • ${esc(c.pkg)}</div>
 <p class="desc">${esc(c.desc)} <a href="#" onclick="go('course','${esc(c.id)}');return false">عرض المزيد من التفاصيل</a></p>${c.start||c.end?`<div class="dates">${esc([c.start,c.end].filter(Boolean).join(" ← "))}</div>`:""}
-<div class="price-row"><span class="price">${c.price?c.price+" جنيه":"كورس مجاني"}</span></div>
-<div class="card-actions"><button class="btn sm" onclick="go('course','${esc(c.id)}')">الدخول للكورس</button>
-<button class="btn green sm" onclick="subscribe('${esc(c.id)}')">${c.price?"اشترك الآن":"اشترك ببلاش"}</button></div></div>`}
+<div class="price-row"><span class="price">${enrolled?"مشترك":(c.price?c.price+" جنيه":"كورس مجاني")}</span></div>
+<div class="card-actions">${enrolled
+  ?`<button class="btn green sm" onclick="go('course','${esc(c.id)}')">افتح الكورس ←</button>`
+  :reqStatus==="pending_verification"
+    ?`<button class="btn sm" onclick="go('course','${esc(c.id)}')">التفاصيل</button><button class="btn ghost sm" onclick="go('student')">قيد المراجعة</button>`
+    :`<button class="btn sm" onclick="go('course','${esc(c.id)}')">الدخول للكورس</button><button class="btn green sm" onclick="subscribe('${esc(c.id)}')">${reqStatus==="rejected"?"إعادة إرسال الإثبات":(c.price?"اشترك الآن":"اشترك ببلاش")}</button>`}</div></div>`;
+}
 async function subscribe(id){if(!session||session.role!=="student"){modal(`<h3>لازم تسجل دخول</h3><p>سجل دخولك كطالب عشان تشترك في الكورس.</p><button class="btn google-btn" onclick="closeModal();googleSignIn()">دخول بحساب جوجل</button> <button class="btn ghost" onclick="closeModal();go('login')">تسجيل الدخول</button>`);return}
-if(DB.enrollments.some(e=>e.studentId==session.id&&e.courseId==id)){toast("إنت مشترك في الكورس ده بالفعل");go("course",id);return}
+if(isStudentEnrolled(session.id,id)){toast("إنت مشترك في الكورس ده بالفعل");go("course",id);return}
 if(!preview&&!isCloudUser()){toast("سجل الدخول أولاً");return}
 if(course(id)&&Number(course(id).price)>0){
   requestAccess(course(id));return;
@@ -2095,7 +2261,7 @@ return `<div class="wrap"><div class="panel teacher-profile">${teacherPortrait(t
 <h2 class="sec">كورسات المدرس</h2><div class="grid">${cs.map(courseCard).join("")||"<p>لا توجد كورسات بعد.</p>"}</div></div>`}
 function subjectPage(id){const s=DB.subjects.find(x=>x.id==id);if(!s)return home();const cs=DB.courses.filter(c=>c.subject===s.name&&c.grade===filters.sgrade);
 return `<div class="wrap"><h1>${esc(s.name)} — ${esc(filters.sgrade)}</h1><div class="grid">${cs.map(courseCard).join("")||"<p>لا توجد كورسات في المادة دي حاليًا.</p>"}</div></div>`}
-function coursePage(id){const c=course(id);if(!c)return home();const t=teacher(c.teacherId);const enrolled=session&&session.role==="student"&&DB.enrollments.some(e=>e.studentId==session.id&&e.courseId==id);
+function coursePage(id){const c=course(id);if(!c)return home();const t=teacher(c.teacherId);const enrolled=session&&session.role==="student"&&isStudentEnrolled(session.id,id);
 let body="";
 if(courseTab==="about"&&!preview){
   body=c.lessons.map((lesson,i)=>`<div class="lesson"><strong>${lesson.pdf?'<span class="badge">PDF</span> ':""}${esc(lesson.title)}</strong><div class="parts">
@@ -2240,17 +2406,30 @@ function studentPage(){if(!session||session.role!=="student")return loginPage();
 const isG=isCloudUser();
 const s=isG?{id:session.id,name:(window.FRAME_FB.profile&&window.FRAME_FB.profile.name)||session.name,grade:(window.FRAME_FB.profile&&window.FRAME_FB.profile.grade)||session.grade||"الثالث الثانوي",points:(window.FRAME_FB.profile&&window.FRAME_FB.profile.points)||session.points||0}:student(session.id);
 if(!s)return loginPage();
-const my=DB.enrollments.filter(e=>e.studentId==s.id).map(e=>course(e.courseId)).filter(Boolean);
+const mySeen=new Set();
+const my=DB.enrollments.filter(e=>String(e.studentId)===String(s.id)).map(e=>course(e.courseId)).filter(c=>{if(!c||mySeen.has(String(c.id)))return false;mySeen.add(String(c.id));return true});
+const unreadNotifs=getUnreadStudentNotifications();
+const notifBannerHtml=unreadNotifs.length?`<div class="enroll-notif-list">${unreadNotifs.map(n=>`<div class="enroll-notif-banner ${n.kind==="rejected"?"is-rejected":""}">
+  <div>
+    <b>${n.kind==="enrolled"?"🎉 ":"⚠ "}${esc(n.title)}</b>
+    <div style="font-size:13px;margin-top:2px">${esc(n.text)}</div>
+  </div>
+  <div class="card-actions">
+    ${n.kind==="enrolled"&&n.courseId?`<button type="button" class="btn green sm" onclick="markNotificationRead('${esc(n.id)}','${esc(n.courseId)}')">افتح الكورس ←</button>`:""}
+    <button type="button" class="btn ghost sm" onclick="markNotificationRead('${esc(n.id)}')">إخفاء</button>
+  </div>
+</div>`).join("")}</div>`:"";
 const unverified=isG&&window.FRAME_FB.user&&!window.FRAME_FB.user.emailVerified;
 const verifyBox=unverified?`<div class="verify-banner"><span>⚠ يرجى تفعيل بريدك الإلكتروني (${esc(session.email||"")}) لحفظ تعديلات ملفك الشخصي وحماية حسابك.</span><span class="card-actions"><button class="btn sm" onclick="resendVerifyAction()">إعادة إرسال الرابط</button><button class="btn green sm" onclick="checkVerifiedAction()">تحققت — تحديث</button></span></div>`:"";
-return `<div class="wrap"><h1>أهلًا ${esc(s.name)}</h1><p><span class="badge">${esc(s.grade)}</span> <span class="badge grn">${s.points||0} نقطة</span>${isG?` <span class="badge">${unverified?"بانتظار التفعيل":"حساب مفعّل"}</span>`:""}</p>${verifyBox}
+return `<div class="wrap"><h1>أهلًا ${esc(s.name)}</h1><p><span class="badge">${esc(s.grade)}</span> <span class="badge grn">${s.points||0} نقطة</span>${isG?` <span class="badge">${unverified?"بانتظار التفعيل":"حساب مفعّل"}</span>`:""}</p>${notifBannerHtml}${verifyBox}
 <div class="panel editor-form"><h3>تعديل بياناتي</h3><div class="form-grid"><div><label>الاسم</label><input id="spName" value="${esc(s.name)}"></div><div><label>الصف الدراسي</label><select id="spGrade">${GRADES.map(g=>`<option ${s.grade===g?"selected":""}>${g}</option>`).join("")}</select></div></div><br><button class="btn green sm" onclick="saveOwnStudentProfile()">حفظ البيانات</button></div>
 ${(DB.requests||[]).filter(r=>String(r.studentId)===String(s.id)).map(r=>{
-  const st=r.paymentStatus||"pending_verification";
+  const isPaidOrEnrolled=isStudentEnrolled(s.id,r.courseId)||r.paymentStatus==="paid"||r.paymentStatus==="approved";
+  const st=isPaidOrEnrolled?"paid":(r.paymentStatus||"pending_verification");
   const stMeta=PAY_STATUS_META[st]||PAY_STATUS_META.pending_verification;
   const mMeta=r.paymentMethod&&PAY_METHOD_META[r.paymentMethod]?PAY_METHOD_META[r.paymentMethod]:null;
   const cObj=course(r.courseId);
-  return `<div class="lesson pay-student-row"><div><b>طلب اشتراك: ${esc(cObj?.title||"كورس")}</b><div class="badges" style="margin-top:4px">${mMeta?`<span class="badge ${mMeta.cls}">${esc(mMeta.label)}</span>`:""}<span class="badge ${stMeta.cls}">${esc(stMeta.label)}</span>${(r.paymentReference||r.reference)?`<span class="badge mono" dir="ltr">${esc(r.paymentReference||r.reference)}</span>`:""}${r.senderPhone?`<span class="badge mono" dir="ltr">${esc(r.senderPhone)}</span>`:""}</div>${r.reviewNote?`<small class="muted" style="display:block;margin-top:4px">${esc(r.reviewNote)}</small>`:""}</div>${st==="rejected"&&cObj?`<button type="button" class="btn sm" onclick="requestAccess(course('${esc(cObj.id)}'))">إعادة إرسال الإثبات</button>`:""}</div>`;
+  return `<div class="lesson pay-student-row"><div><b>${isPaidOrEnrolled?"اشتراك مفعّل: ":"طلب اشتراك: "}${esc(cObj?.title||"كورس")}</b><div class="badges" style="margin-top:4px">${mMeta?`<span class="badge ${mMeta.cls}">${esc(mMeta.label)}</span>`:""}<span class="badge ${stMeta.cls}">${esc(stMeta.label)}</span>${(r.paymentReference||r.reference)?`<span class="badge mono" dir="ltr">${esc(r.paymentReference||r.reference)}</span>`:""}${r.senderPhone?`<span class="badge mono" dir="ltr">${esc(r.senderPhone)}</span>`:""}</div>${r.reviewNote?`<small class="muted" style="display:block;margin-top:4px">${esc(r.reviewNote)}</small>`:""}</div>${isPaidOrEnrolled&&cObj?`<button type="button" class="btn green sm" onclick="go('course','${esc(cObj.id)}')">افتح الكورس ←</button>`:st==="rejected"&&cObj?`<button type="button" class="btn sm" onclick="requestAccess(course('${esc(cObj.id)}'))">إعادة إرسال الإثبات</button>`:""}</div>`;
 }).join("")}
 ${(DB.support||[]).filter(t=>String(t.ownerUid)===String(s.id)).length?`<h2 class="sec">تذاكر الدعم والردود</h2>${(DB.support||[]).filter(t=>String(t.ownerUid)===String(s.id)).map(t=>`<div class="lesson pay-student-row"><div style="width:100%"><div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px"><b>${esc(t.category||"دعم")}: ${esc(String(t.text||"").slice(0,90))}${String(t.text||"").length>90?"…":""}</b><span class="badge ${t.status==="مغلقة"?"grn":""}">${esc(t.status||"مفتوحة")}</span></div>${t.reply?`<p style="margin:6px 0 0;padding:8px 10px;border-radius:10px;background:var(--soft);border:1px solid var(--stroke)"><b>رد الإدارة:</b> ${esc(t.reply)}</p>`:`<small class="muted" style="display:block;margin-top:4px">بانتظار رد الدعم…</small>`}</div></div>`).join("")}`:""}
 <h2 class="sec">كورساتي</h2>${isG?`<button class="btn ghost sm" onclick="syncRoleFromCloud()">تحديث الاشتراكات</button>`:""}<div class="grid">${my.map(courseCard).join("")||"<p>لسه مشتركتش في كورسات.</p>"}</div>
@@ -4309,7 +4488,8 @@ window.addEventListener("frame-auth-changed",e=>{
     else render();
     if(!cloudState.loaded)syncPublicFromCloud();
     else loadSecondaryPublicIfNeeded(false);
-    if(verified)syncRoleFromCloud();
+    syncRoleFromCloud();
+    if(role==="student")startStudentLiveSync();
   }else{
     try{localStorage.removeItem(AUTH_HINT_KEY)}catch{}
     if(session&&session.auth==="google"){
@@ -4321,6 +4501,8 @@ if(window.FRAME_FB&&window.FRAME_FB.ready&&!fastPublicDone)syncPublicFromCloud()
 render();
 
 function clearPrivateData(){
+  if(window.FRAME_FB?.stopStudentUpdates)window.FRAME_FB.stopStudentUpdates();
+  studentLiveActiveFor="";
   for(const key of ["students","results","assessments","support","join","enrollments","requests"])DB[key]=[];
   paymentSettingsLoaded=false;paymentSettingsState=null;
   closeModal();

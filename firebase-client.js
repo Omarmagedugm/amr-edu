@@ -28,6 +28,7 @@ import {
   serverTimestamp,
   runTransaction,
   writeBatch,
+  onSnapshot,
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'megastudiodm@gmail.com';
@@ -1049,22 +1050,74 @@ async function requestEnrollment(courseId, contactOrPayload, legacyRef) {
   return { id, ...rec };
 }
 
+let studentUnsubs = [];
+function stopStudentUpdates() {
+  studentUnsubs.forEach((fn) => {
+    try { fn(); } catch {}
+  });
+  studentUnsubs = [];
+}
+function subscribeStudentUpdates(onUpdate) {
+  stopStudentUpdates();
+  if (!db || !currentUser || typeof onUpdate !== 'function') return stopStudentUpdates;
+  const uid = currentUser.uid;
+  const state = { enrollments: null, requests: null };
+  const emit = () => {
+    onUpdate({
+      enrollments: state.enrollments,
+      requests: state.requests,
+    });
+  };
+  try {
+    const unsubEnroll = onSnapshot(
+      query(collection(db, 'enrollments'), where('studentId', '==', uid)),
+      (snap) => {
+        state.enrollments = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        emit();
+      },
+      (err) => { console.warn('enrollments snapshot error:', err?.code || err?.message || err); }
+    );
+    studentUnsubs.push(unsubEnroll);
+  } catch {}
+  try {
+    const unsubReq = onSnapshot(
+      query(collection(db, 'requests'), where('studentId', '==', uid)),
+      (snap) => {
+        state.requests = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        emit();
+      },
+      (err) => { console.warn('requests snapshot error:', err?.code || err?.message || err); }
+    );
+    studentUnsubs.push(unsubReq);
+  } catch {}
+  return stopStudentUpdates;
+}
+
 async function reviewEnrollment(id, approve, note = '') {
   if (!hasPermission('manageEnrollments')) throw new Error('Permission required');
   const reqId = String(id);
   const pending = doc(db, 'requests', reqId);
   const status = approve ? 'paid' : 'rejected';
   const cleanNote = str(note || '', 300).trim();
+  let finalEnrollId = reqId;
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(pending);
     const r = snap.exists() ? snap.data() : null;
     if (!r) throw new Error('Request unavailable');
-    const { studentId, studentName, courseId } = r;
+    const sid = safeId(r.studentId, 'u');
+    const cid = safeId(r.courseId, 'c');
+    const safeName = str(r.studentName || 'طالب', 120);
+    finalEnrollId = `${sid}_${cid}`;
+    const enrollRef = doc(db, 'enrollments', finalEnrollId);
+    let existingEnroll = null;
     if (approve) {
-      tx.set(doc(db, 'enrollments', reqId), {
-        studentId,
-        studentName,
-        courseId,
+      existingEnroll = await tx.get(enrollRef);
+    }
+    if (approve && (!existingEnroll || !existingEnroll.exists())) {
+      tx.set(enrollRef, {
+        studentId: sid,
+        studentName: safeName,
+        courseId: cid,
         createdAt: serverTimestamp(),
       });
     }
@@ -1076,6 +1129,7 @@ async function reviewEnrollment(id, approve, note = '') {
       updatedAt: serverTimestamp(),
     });
   });
+  return { enrollmentId: finalEnrollId, status };
 }
 async function updateTeacherImages(id, images) {
   if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
@@ -1594,6 +1648,7 @@ async function init() {
       updateTeacher,
       uploadMedia, uploadReceipt, saveLesson, readLesson, saveCourseCover,
       loadPaymentSettings, savePaymentSettings, requestEnrollment, reviewEnrollment,
+      subscribeStudentUpdates, stopStudentUpdates,
       updateTeacherImages,
       createSubject,
       updateSubject,
