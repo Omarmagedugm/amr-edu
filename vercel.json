@@ -1,1 +1,16 @@
-{"outputDirectory":"public","cleanUrls":true,"rewrites":[{"destination":"/index.html","source":"/(.*)"}]}
+{
+  "outputDirectory": "public",
+  "cleanUrls": true,
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "www.framecourses.com" }],
+      "destination": "https://framecourses.com/:path*",
+      "permanent": true
+    }
+  ],
+  "rewrites": [
+    { "source": "/__/auth/:path*", "destination": "https://frame-edu-42b9d.firebaseapp.com/__/auth/:path*" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
+}
