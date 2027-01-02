@@ -355,12 +355,15 @@ async function loadSecondaryPublicData() {
   return result;
 }
 
-async function loadRoleData() {
+async function loadRoleData(options = {}) {
   if (!db || !currentUser) {
-    return { enrollments: [], results: [], users: [], support: [], join: [], requests: [] };
+    return { enrollments: [], results: [], users: [], support: [], join: [], requests: [], teacherChanges: [] };
   }
   const uid = currentUser.uid;
-  const out = { enrollments: [], results: [], users: [], support: [], join: [], requests: [] };
+  const out = { enrollments: [], results: [], users: [], support: [], join: [], requests: [], teacherChanges: [] };
+  const teacherCourseIds = Array.isArray(options?.teacherCourseIds)
+    ? [...new Set(options.teacherCourseIds.map((id) => String(id || '').trim()).filter(Boolean))].slice(0, 25)
+    : [];
 
   const requestsTask = getDocs(
     hasPermission('manageEnrollments')
@@ -371,19 +374,45 @@ async function loadRoleData() {
     () => { out.requestsUnavailable = true; out.requests = []; }
   );
 
-  const enrollmentsTask = getDocs(
+  const enrollmentsMap = new Map();
+  const ownEnrollTask = getDocs(
     hasPermission('manageEnrollments')
       ? collection(db, 'enrollments')
       : query(collection(db, 'enrollments'), where('studentId', '==', uid))
   ).then(
-    (enSnap) => { out.enrollments = enSnap.docs.map((d) => ({ id: d.id, ...d.data() })); },
+    (enSnap) => {
+      enSnap.docs.forEach((d) => enrollmentsMap.set(d.id, { id: d.id, ...d.data() }));
+    },
     (error) => { handleFirestoreError(error, OperationType.LIST, 'enrollments'); }
   );
 
   if (!currentUser.emailVerified) {
-    await Promise.all([requestsTask, enrollmentsTask]);
+    await Promise.all([requestsTask, ownEnrollTask]);
+    out.enrollments = [...enrollmentsMap.values()];
     return out;
   }
+
+  const teacherEnrollTasks = (!hasPermission('manageEnrollments') && teacherCourseIds.length)
+    ? teacherCourseIds.map((cid) =>
+        getDocs(query(collection(db, 'enrollments'), where('courseId', '==', cid))).then(
+          (snap) => {
+            snap.docs.forEach((d) => enrollmentsMap.set(d.id, { id: d.id, ...d.data() }));
+          },
+          () => {
+            out.teacherEnrollUnavailable = true;
+          }
+        )
+      )
+    : [];
+
+  const teacherChangesTask = getDocs(
+    hasPermission('manageCourses')
+      ? query(collection(db, 'teacher_changes'), limit(150))
+      : query(collection(db, 'teacher_changes'), where('teacherUid', '==', uid), limit(100))
+  ).then(
+    (tcSnap) => { out.teacherChanges = tcSnap.docs.map((d) => ({ id: d.id, ...d.data() })); },
+    () => { out.teacherChangesUnavailable = true; out.teacherChanges = []; }
+  );
 
   const resultsTask = getDocs(
     isAdminUser
@@ -412,7 +441,8 @@ async function loadRoleData() {
         ),
       ];
 
-  await Promise.all([requestsTask, enrollmentsTask, resultsTask, ...extraTasks]);
+  await Promise.all([requestsTask, ownEnrollTask, resultsTask, teacherChangesTask, ...teacherEnrollTasks, ...extraTasks]);
+  out.enrollments = [...enrollmentsMap.values()];
   return out;
 }
 
@@ -1126,16 +1156,19 @@ async function updateTeacherImages(id, images) {
 async function createTeacher(data) {
   if (!db || !hasPermission('manageCourses')) throw new Error('Permission required');
   const id = `t_${Date.now()}`;
+  const cleanUserId = String(data.userId || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  const payload = {
+    name: str(data.name, 120),
+    subject: str(data.subject, 100),
+    grades: Array.isArray(data.grades) ? data.grades.slice(0, 10) : ['الثالث الثانوي'],
+    tracks: Array.isArray(data.tracks) ? data.tracks.slice(0, 10) : ['علمي علوم'],
+    bio: str(data.bio || '', 1000),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (cleanUserId) payload.userId = cleanUserId;
   try {
-    await setDoc(doc(db, 'teachers', id), {
-      name: str(data.name, 120),
-      subject: str(data.subject, 100),
-      grades: Array.isArray(data.grades) ? data.grades.slice(0, 10) : ['الثالث الثانوي'],
-      tracks: Array.isArray(data.tracks) ? data.tracks.slice(0, 10) : ['علمي علوم'],
-      bio: str(data.bio || '', 1000),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'teachers', id), payload);
     await setDoc(doc(db, 'teachers', id, 'private', 'info'), {
       phone: str(data.phone || '', 40),
       email: '',
@@ -1155,6 +1188,9 @@ async function updateTeacher(id, data) {
   if (Array.isArray(data.grades)) payload.grades = data.grades.slice(0, 10).map((g) => str(g, 60));
   if (Array.isArray(data.tracks)) payload.tracks = data.tracks.slice(0, 10).map((t) => str(t, 60));
   if (data.bio !== undefined) payload.bio = str(data.bio, 1000);
+  if (data.userId !== undefined) {
+    payload.userId = String(data.userId || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 128);
+  }
   try {
     await updateDoc(doc(db, 'teachers', String(id)), payload);
     return true;
@@ -1606,6 +1642,105 @@ async function updateDocStatus(collName, id, status) {
   }
 }
 
+const TEACHER_CHANGE_TYPES = ['course_update', 'course_create', 'lesson_add', 'lesson_update', 'lesson_delete'];
+
+async function submitTeacherChange(data) {
+  if (!db || !currentUser) throw new Error('يرجى تسجيل الدخول أولاً');
+  if (!currentUser.emailVerified) throw new Error('يرجى تفعيل بريدك الإلكتروني أولاً');
+  const changeType = String(data?.changeType || '');
+  if (!TEACHER_CHANGE_TYPES.includes(changeType)) throw new Error('نوع التعديل غير صالح');
+  const id = `tc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const cleanCourseId = data?.courseId ? safeId(data.courseId, 'c') : '';
+  const cleanLessonId = data?.lessonId ? safeId(data.lessonId, 'l') : '';
+  const docData = {
+    teacherUid: currentUser.uid,
+    teacherId: safeId(data?.teacherId || currentUser.uid, 't'),
+    teacherName: str(data?.teacherName || currentProfile?.name || 'مدرس', 120).trim() || 'مدرس',
+    courseId: cleanCourseId,
+    courseTitle: str(data?.courseTitle || '', 160).trim(),
+    changeType,
+    lessonId: cleanLessonId,
+    payload: data?.payload && typeof data.payload === 'object' ? data.payload : {},
+    summary: str(data?.summary || '', 500).trim(),
+    status: 'pending',
+    adminNote: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'teacher_changes', id), docData);
+    return { id, ...docData };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `teacher_changes/${id}`);
+  }
+}
+
+async function reviewTeacherChange(changeId, approve, adminNote = '') {
+  if (!db || !hasPermission('manageCourses')) throw new Error('صلاحية الأدمن مطلوبة');
+  const id = String(changeId);
+  const ref = doc(db, 'teacher_changes', id);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) throw new Error('الطلب غير موجود');
+  const ch = snap.data() || {};
+  const p = ch.payload && typeof ch.payload === 'object' ? ch.payload : {};
+
+  if (approve) {
+    if (ch.changeType === 'course_update') {
+      if (!ch.courseId) throw new Error('معرّف الكورس مفقود');
+      await updateCourse(ch.courseId, {
+        title: p.title,
+        subject: p.subject,
+        grade: p.grade,
+        price: p.price,
+        pkg: p.pkg,
+        mandatory: p.mandatory,
+        desc: p.desc,
+        start: p.start,
+        end: p.end,
+      });
+    } else if (ch.changeType === 'course_create') {
+      await createCourse({
+        teacherId: ch.teacherId,
+        title: p.title,
+        subject: p.subject,
+        grade: p.grade,
+        price: p.price,
+        pkg: p.pkg || 'الباقة الأساسية',
+        mandatory: Boolean(p.mandatory),
+        desc: p.desc || '',
+        start: p.start || '',
+        end: p.end || '',
+      });
+    } else if (ch.changeType === 'lesson_add') {
+      if (!ch.courseId || !p.title || !p.source) throw new Error('بيانات الدرس غير مكتملة');
+      await saveLesson(ch.courseId, str(p.title, 160).trim(), p.source, '');
+    } else if (ch.changeType === 'lesson_update') {
+      if (!ch.courseId || !ch.lessonId || !p.title) throw new Error('بيانات الدرس غير مكتملة');
+      if (p.source && p.source.kind && p.source.value) {
+        await saveLesson(ch.courseId, str(p.title, 160).trim(), p.source, ch.lessonId);
+      } else {
+        await renameLesson(ch.courseId, ch.lessonId, str(p.title, 160).trim());
+      }
+    } else if (ch.changeType === 'lesson_delete') {
+      if (!ch.courseId || !ch.lessonId) throw new Error('بيانات الدرس غير مكتملة');
+      await deleteLesson(ch.courseId, ch.lessonId);
+    }
+  }
+
+  try {
+    await updateDoc(ref, {
+      status: approve ? 'approved' : 'rejected',
+      adminNote: str(adminNote || '', 500).trim(),
+      reviewedAt: serverTimestamp(),
+      reviewedBy: currentUser.uid,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `teacher_changes/${id}`);
+  }
+}
+
 async function init() {
   try {
     const cfgPromise = window.__FRAME_CFG_PROMISE || fetch('/firebase-applet-config.json').then((r) => {
@@ -1700,6 +1835,8 @@ async function init() {
       loadAssessmentAnswers,
       migrateAssessmentAnswers,
       updateDocStatus,
+      submitTeacherChange,
+      reviewTeacherChange,
     };
     window.FRAME_FB = api;
     window.dispatchEvent(new CustomEvent('frame-fb-ready'));

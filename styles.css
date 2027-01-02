@@ -747,5 +747,28 @@ section{margin:58px 0}.sec-head{border-bottom:1.5px solid var(--ink);padding-bot
 .enroll-notif-banner.is-rejected{border-color:#dc2626;background:#fef2f2;color:#7f1d1d}
 .notif-item-unread{border-color:#16a34a!important;background:#f0fdf4!important}
 
+/* Teacher dashboard & admin approval queue */
+.tc-card{border:1.5px solid var(--stroke);border-radius:14px;padding:14px;background:var(--paper);margin-bottom:10px;display:flex;flex-direction:column;gap:10px}
+.tc-card.is-pending{border-color:#d97706}
+.tc-card.is-approved{border-color:#16a34a}
+.tc-card.is-rejected{border-color:#dc2626}
+.tc-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.tc-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.tc-diff{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;padding:10px;border-radius:10px;background:var(--soft);font-size:13px}
+.tc-diff-item{display:flex;flex-direction:column;gap:2px}
+.tc-diff-item small{color:var(--muted,#64748b);font-size:11px;font-weight:700}
+.badge.ylw{background:#fef3c7;color:#92400e;border:1px solid #f59e0b}
+.badge.red{background:#fee2e2;color:#991b1b;border:1px solid #ef4444}
+.td-lesson-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border:1px solid var(--stroke);border-radius:10px;background:var(--soft);margin-bottom:6px}
+.td-unlinked{border:1.5px solid #f59e0b;background:#fffbeb;color:#92400e;padding:12px 14px;border-radius:12px;margin-bottom:12px;font-size:14px}
+.td-course-card{border:1.5px solid var(--stroke);border-radius:14px;padding:14px;background:var(--paper);margin-bottom:10px;display:flex;flex-direction:column;gap:10px}
+.td-course-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px}
+.td-course-head h3{margin:0 0 4px}
+.tc-filter-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+.tc-filter-bar input,.tc-filter-bar select{min-width:170px}
+.tc-note{font-size:13px;padding:8px 10px;border-radius:8px;background:var(--soft);border:1px solid var(--stroke)}
+.tc-note.is-rejected{background:#fef2f2;border-color:#fca5a5;color:#991b1b}
+
+
 
 

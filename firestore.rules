@@ -51,6 +51,19 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('permissions', []).hasAny([permission]));
     }
 
+    function isTeacherOfCourse(courseId) {
+      return isVerified()
+        && isValidId(courseId)
+        && exists(/databases/$(database)/documents/courses/$(courseId))
+        && (
+          get(/databases/$(database)/documents/courses/$(courseId)).data.teacherId == request.auth.uid
+          || (
+            exists(/databases/$(database)/documents/teachers/$(get(/databases/$(database)/documents/courses/$(courseId)).data.teacherId))
+            && get(/databases/$(database)/documents/teachers/$(get(/databases/$(database)/documents/courses/$(courseId)).data.teacherId)).data.get('userId', '') == request.auth.uid
+          )
+        );
+    }
+
     function isNonEmptyStr(v, maxLen) {
       return v is string && v.size() >= 1 && v.size() <= maxLen;
     }
@@ -140,12 +153,13 @@ service cloud.firestore {
 
     function isValidTeacher(data) {
       return data.keys().hasAll(['name', 'subject', 'grades', 'tracks', 'bio', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'subject', 'grades', 'tracks', 'bio', 'profileImage', 'coverImage', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'subject', 'grades', 'tracks', 'bio', 'profileImage', 'coverImage', 'userId', 'createdAt', 'updatedAt'])
         && isNonEmptyStr(data.name, 120)
         && isNonEmptyStr(data.subject, 100)
         && isStringList(data.grades, 10)
         && isStringList(data.tracks, 10)
         && isBoundedStr(data.bio, 1000)
+        && (data.get('userId', '') == '' || isValidId(data.get('userId', '')))
         && validTeacherImage(data.get('profileImage', ''), 50000)
         && validTeacherImage(data.get('coverImage', ''), 150000)
         && data.createdAt is timestamp
@@ -308,6 +322,26 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTeacherChange(data) {
+      return data.keys().hasAll(['teacherUid', 'teacherId', 'teacherName', 'courseId', 'courseTitle', 'changeType', 'lessonId', 'payload', 'summary', 'status', 'adminNote', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['teacherUid', 'teacherId', 'teacherName', 'courseId', 'courseTitle', 'changeType', 'lessonId', 'payload', 'summary', 'status', 'adminNote', 'reviewedAt', 'reviewedBy', 'createdAt', 'updatedAt'])
+        && data.teacherUid is string && isValidId(data.teacherUid)
+        && data.teacherId is string && isValidId(data.teacherId)
+        && isNonEmptyStr(data.teacherName, 120)
+        && isBoundedStr(data.courseId, 128)
+        && (data.courseId == '' || isValidId(data.courseId))
+        && isBoundedStr(data.courseTitle, 160)
+        && data.changeType in ['course_update', 'course_create', 'lesson_add', 'lesson_update', 'lesson_delete']
+        && isBoundedStr(data.lessonId, 128)
+        && (data.lessonId == '' || isValidId(data.lessonId))
+        && data.payload is map
+        && isBoundedStr(data.summary, 500)
+        && data.status in ['pending', 'approved', 'rejected']
+        && isBoundedStr(data.adminNote, 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ===== Startup Connection Health Check =====
     match /test/{docId} {
       allow get: if docId == 'connection';
@@ -356,7 +390,7 @@ service cloud.firestore {
       allow update: if isValidId(teacherId) && hasPermission('manageCourses') && isValidTeacher(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subject', 'grades', 'tracks', 'bio', 'profileImage', 'coverImage', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subject', 'grades', 'tracks', 'bio', 'profileImage', 'coverImage', 'userId', 'updatedAt']);
       allow delete: if isValidId(teacherId) && hasPermission('manageCourses');
 
       match /private/{infoId} {
@@ -387,7 +421,7 @@ service cloud.firestore {
 
     // ===== Courses =====
     match /courses/{courseId}/media/{lessonId} {
-      allow get: if hasPermission('manageLessons') || isAdmin() || (isSignedIn()
+      allow get: if hasPermission('manageLessons') || isAdmin() || isTeacherOfCourse(courseId) || (isSignedIn()
         && exists(/databases/$(database)/documents/courses/$(courseId))
         && exists(/databases/$(database)/documents/enrollments/$(request.auth.uid + '_' + courseId)));
       allow create, update: if hasPermission('manageLessons') && isValidId(lessonId)
@@ -582,8 +616,8 @@ service cloud.firestore {
 
     // ===== Enrollments =====
     match /enrollments/{enrollmentId} {
-      allow get: if isValidId(enrollmentId) && (hasPermission('manageEnrollments') || (isSignedIn() && existing().studentId == request.auth.uid));
-      allow list: if hasPermission('manageEnrollments') || (isSignedIn() && existing().studentId == request.auth.uid);
+      allow get: if isValidId(enrollmentId) && (hasPermission('manageEnrollments') || (isSignedIn() && existing().studentId == request.auth.uid) || isTeacherOfCourse(existing().courseId));
+      allow list: if hasPermission('manageEnrollments') || (isSignedIn() && existing().studentId == request.auth.uid) || isTeacherOfCourse(existing().courseId);
       allow create: if isValidId(enrollmentId) && isValidEnrollment(incoming())
         && enrollmentId == incoming().studentId + '_' + incoming().courseId
         && (hasPermission('manageEnrollments') || (isSignedIn() && incoming().studentId == request.auth.uid
@@ -648,6 +682,25 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // ===== Teacher Proposed Changes (Admin Approval Queue) =====
+    match /teacher_changes/{changeId} {
+      allow get: if isValidId(changeId) && (hasPermission('manageCourses') || (isVerified() && existing().teacherUid == request.auth.uid));
+      allow list: if hasPermission('manageCourses') || (isVerified() && existing().teacherUid == request.auth.uid);
+      allow create: if isValidId(changeId) && isVerified() && isValidTeacherChange(incoming())
+        && incoming().teacherUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().adminNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(changeId) && hasPermission('manageCourses') && isValidTeacherChange(incoming())
+        && incoming().teacherUid == existing().teacherUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().status in ['approved', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedAt', 'reviewedBy', 'updatedAt']);
+      allow delete: if isValidId(changeId) && (hasPermission('manageCourses') || (isVerified() && existing().teacherUid == request.auth.uid && existing().status == 'pending'));
     }
   }
 }

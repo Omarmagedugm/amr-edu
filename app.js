@@ -156,7 +156,7 @@ if(!DB||!DB.courses||!DB.courses.length){DB=mkCourses(seed());ensureSite(DB);sav
     students:[],
     subjects:Array.isArray(cached?.subjects)?cached.subjects:[],
     courses:Array.isArray(cached?.courses)?cached.courses:[],
-    results:[],forum:[],sessions:[],assessments:[],support:[],join:[],enrollments:[],leaderboard:[],requests:[]
+    results:[],forum:[],sessions:[],assessments:[],support:[],join:[],enrollments:[],leaderboard:[],requests:[],teacherChanges:[]
   });
   cachedBootHasData=Boolean(cached&&(DB.teachers.length||DB.courses.length||DB.subjects.length));
 }
@@ -179,7 +179,7 @@ function ensureCloudReady(){
     fbImportPromise=new Promise((resolve)=>{
       const done=()=>resolve(isCloudReady());
       window.addEventListener("frame-fb-ready",done,{once:true});
-      import("./firebase-client.js?v=20261231c").catch(()=>{
+      import("./firebase-client.js?v=20270102a").catch(()=>{
         fbImportPromise=null;
         if(!cloudState.loaded){cloudState.failed=true;render()}
         resolve(false);
@@ -208,7 +208,7 @@ function saveSite(silent){
 }
 let session=preview&&JSON.parse(localStorage.getItem("frame_session")||localStorage.getItem("noor_session")||"null");
 if(session&&session.auth==="google")session=null;
-let view={name:"home"},filters={grade:"",track:"",sgrade:"الثالث الثانوي",cgrade:"",cq:""},adminSec="overview",adminTeacherFilter="",selectedAdminTeacherId="",teacherSec="overview",courseTab="about",builderSub="widgets",authTab="login",payFilter="pending_verification",paySearch="",dark=false,cloudState={loaded:cachedBootHasData,hasCloudData:cachedBootHasData};
+let view={name:"home"},filters={grade:"",track:"",sgrade:"الثالث الثانوي",cgrade:"",cq:""},adminSec="overview",adminTeacherFilter="",selectedAdminTeacherId="",teacherSec="overview",teacherCourseFilter="",teacherStudentSearch="",tcReviewFilter="pending",tcReviewSearch="",courseTab="about",builderSub="widgets",authTab="login",payFilter="pending_verification",paySearch="",dark=false,cloudState={loaded:cachedBootHasData,hasCloudData:cachedBootHasData};
 let paymentSettingsState=null,paymentSettingsLoaded=false,checkoutState={courseId:null,method:null,file:null,previewUrl:"",submitting:false};
 const DEFAULT_PAY_SETTINGS={instapayEnabled:false,instapayIpa:"",instapayPhone:"",walletEnabled:false,walletNumbers:[],fawryEnabled:false,fawryCodeOrPhone:"",fawryInstructions:""};
 const PAY_WALLET_PRESETS=["فودافون كاش","اتصالات كاش","أورنج كاش","وي باي","محفظة بنكية"];
@@ -422,6 +422,11 @@ async function syncPublicFromCloud(includeSecondary=false){
     if(Array.isArray(data.leaderboard))DB.leaderboard=data.leaderboard;
     writePublicCache();
     render();
+    if(session?.role==="teacher"&&isCloudUser()){
+      const info=getLoggedInTeacherProfile();
+      const tIds=info.profile?DB.courses.filter(c=>String(c.teacherId)===String(info.profile.id)).map(c=>String(c.id)):[];
+      if(tIds.length&&lastTeacherEnrollSync!==tIds.join(","))syncRoleFromCloud();
+    }
     if(includeSecondary)loadSecondaryPublicIfNeeded(true);
     else setTimeout(()=>loadSecondaryPublicIfNeeded(false),300);
   }catch(e){
@@ -432,15 +437,34 @@ async function syncPublicFromCloud(includeSecondary=false){
     console.warn("Cloud public load failed:",e&&e.message?e.message:e);
   }
 }
+let lastTeacherEnrollSync="";
+function getLoggedInTeacherProfile(){
+  if(!session)return {profile:null,isLinked:false};
+  const sid=String(session.id||"");
+  const sname=String(session.name||"").trim();
+  let matched=(DB.teachers||[]).find(t=>t.userId&&String(t.userId)===sid);
+  if(!matched)matched=teacher(sid);
+  if(!matched&&sname)matched=(DB.teachers||[]).find(t=>String(t.name||"").trim()===sname);
+  return {profile:matched||null,isLinked:Boolean(matched)};
+}
 async function syncRoleFromCloud(){
   if(!isCloudUser())return;
   try{
-    const r=await window.FRAME_FB.loadRoleData();
+    let teacherCourseIds=[];
+    if(session?.role==="teacher"){
+      const info=getLoggedInTeacherProfile();
+      if(info.profile){
+        teacherCourseIds=(DB.courses||[]).filter(c=>String(c.teacherId)===String(info.profile.id)).map(c=>String(c.id));
+        lastTeacherEnrollSync=teacherCourseIds.join(",");
+      }
+    }
+    const r=await window.FRAME_FB.loadRoleData({teacherCourseIds});
     const prevNotifs=session?.role==="student"?new Set(getUnreadStudentNotifications().map(n=>n.id)):new Set();
     DB.requests=r.requests||[];
     if(r.requestsUnavailable)toast("تعذّر تحميل طلبات التفعيل. راجع قواعد Firebase");
     if(Array.isArray(r.enrollments))DB.enrollments=r.enrollments;
     if(Array.isArray(r.results))DB.results=r.results;
+    if(Array.isArray(r.teacherChanges))DB.teacherChanges=r.teacherChanges;
     if(isCloudAdmin()){
       DB.members=r.users.map(u=>({...u,phone:u.phone||"—",permissions:Array.isArray(u.permissions)?u.permissions:[]}));
       DB.students=DB.members;
@@ -2689,6 +2713,10 @@ function editTeacher(id){
   if(!guard("admin")){toast("مش من صلاحياتك");return}
   const curGrades=Array.isArray(t.grades)?t.grades:[];
   const curTracks=Array.isArray(t.tracks)?t.tracks.join("، "):"";
+  const allMembers=(DB.members&&DB.members.length?DB.members:DB.students||[]);
+  const teacherMembers=[...allMembers].sort((a,b)=>(a.role==="teacher"?0:1)-(b.role==="teacher"?0:1));
+  const curUid=String(t.userId||"");
+  const uidInList=teacherMembers.some(u=>String(u.id)===curUid);
   modal(`<form class="editor-form" data-id="${esc(t.id)}" onsubmit="event.preventDefault();submitEditTeacher(this)">
     <h3>تعديل بيانات المدرس · ${esc(t.name)}</h3>
     <fieldset>
@@ -2696,6 +2724,13 @@ function editTeacher(id){
         <label>الاسم<input name="name" required maxlength="120" value="${esc(t.name||"")}"></label>
         <label>المادة<input name="subject" required maxlength="100" value="${esc(t.subject||"")}"></label>
       </div>
+      <label>حساب الدخول المرتبط (لتمكين لوحة تحكم المدرس)
+        <select name="userId">
+          <option value="">— غير مرتبط بحساب دخول —</option>
+          ${curUid&&!uidInList?`<option value="${esc(curUid)}" selected>${esc(curUid)} (حالي)</option>`:""}
+          ${teacherMembers.map(u=>`<option value="${esc(u.id)}" ${curUid===String(u.id)?"selected":""}>${esc(u.name||u.id)} — ${u.role==="teacher"?"مدرس":u.role==="admin"?"مدير":"طالب"}</option>`).join("")}
+        </select>
+      </label>
       <label>التخصصات / الشعب (مفصولة بفاصلة)<input name="tracks" maxlength="300" placeholder="علمي علوم، علمي رياضة" value="${esc(curTracks)}"></label>
       <fieldset style="margin:10px 0"><legend>الصفوف الدراسية</legend>
         <div class="checks">${GRADES.map(g=>`<label><input type="checkbox" name="grades" value="${esc(g)}" ${curGrades.includes(g)?"checked":""}> ${esc(g)}</label>`).join("")}</div>
@@ -2714,11 +2749,12 @@ async function submitEditTeacher(form){
   const id=form.dataset.id,t=teacher(id);if(!t)return;
   const el=form.elements;
   const name=el.name.value.trim(),subject=el.subject.value.trim(),bio=el.bio.value.trim();
+  const userId=el.userId?String(el.userId.value||"").trim():"";
   const grades=[...form.querySelectorAll('input[name="grades"]:checked')].map(x=>x.value);
   const tracks=el.tracks.value.split(/[،,]/).map(s=>s.trim()).filter(Boolean).slice(0,10);
   const state=form.querySelector("[role=status]"),group=form.querySelector("fieldset");
   if(!name||!subject){state.textContent="أدخل الاسم والمادة";return}
-  const patch={name,subject,bio,grades:grades.length?grades:["الثالث الثانوي"],tracks:tracks.length?tracks:[]};
+  const patch={name,subject,bio,userId,grades:grades.length?grades:["الثالث الثانوي"],tracks:tracks.length?tracks:[]};
   group.disabled=true;state.textContent="جاري حفظ التعديلات…";
   try{
     if(isCloudUser()&&hasPermission("manageCourses")){
@@ -3142,7 +3178,7 @@ async function submitAcceptTeacherJoin(form){
   const tracks=form.elements.tracks.value.split(/[,،]+/).map(x=>x.trim()).filter(Boolean).slice(0,10);
   const grades=[...form.querySelectorAll('input[name="grades"]:checked')].map(x=>x.value).slice(0,10);
   if(!name||!subject){toast("أدخل اسم المدرس والمادة");return}
-  const data={name,subject,phone,bio,tracks:tracks.length?tracks:["علمي علوم"],grades:grades.length?grades:["الثالث الثانوي"]};
+  const data={name,subject,phone,bio,userId:req.ownerUid||"",tracks:tracks.length?tracks:["علمي علوم"],grades:grades.length?grades:["الثالث الثانوي"]};
   const shouldCreate=!form.elements.createTeacher||form.elements.createTeacher.checked;
   const shouldPromote=Boolean(form.elements.promoteRole&&form.elements.promoteRole.checked&&req.ownerUid);
   const btn=form.querySelector('button[type="submit"]');
@@ -4282,11 +4318,556 @@ function openCourseStudentsModal(cid){
     </div>
   </div>`);
 }
+const CHANGE_TYPE_LABEL={course_update:"تعديل كورس",course_create:"كورس جديد",lesson_add:"إضافة درس / فيديو",lesson_update:"تعديل درس / فيديو",lesson_delete:"حذف درس"};
+const CHANGE_STATUS_META={pending:{label:"قيد مراجعة الأدمن",cls:"ylw"},approved:{label:"تمت الموافقة والنشر",cls:"grn"},rejected:{label:"مرفوض",cls:"red"}};
+
+function formatTcDate(ts){
+  if(!ts)return "—";
+  try{
+    const d=ts.toDate?ts.toDate():(ts.seconds?new Date(ts.seconds*1000):new Date(ts));
+    return Number.isNaN(d.getTime())?"—":d.toLocaleString("ar-EG",{dateStyle:"medium",timeStyle:"short"});
+  }catch{return "—"}
+}
+function tcSourcePreviewLink(source){
+  if(!source||typeof source!=="object"||!source.value)return "";
+  const url=source.kind==="youtube"?`https://www.youtube.com/watch?v=${encodeURIComponent(source.value)}`:safeUrl(source.value);
+  if(!url)return "";
+  const label=source.kind==="youtube"?"معاينة فيديو يوتيوب ↗":source.kind==="pdf"?"فتح ملف PDF ↗":"فتح رابط الفيديو ↗";
+  return `<a class="btn ghost sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+}
+function teacherRequestCourseEditModal(cid){
+  const c=course(cid);if(!c)return;
+  const info=getLoggedInTeacherProfile();
+  const me=info.profile;
+  if(!me){toast("حسابك غير مرتبط بملف مدرس بعد");return}
+  if(String(c.teacherId)!==String(me.id)&&!guard("admin")){toast("مش من صلاحياتك");return}
+  modal(`<form class="editor-form" data-cid="${esc(c.id)}" data-tid="${esc(me.id)}" data-tname="${esc(me.name)}" onsubmit="event.preventDefault();submitTeacherCourseEdit(this)">
+    <h3>طلب تعديل الكورس · ${esc(c.title)}</h3>
+    <p class="sub">سيُرسل التعديل لمراجعة الأدمن ولن يُنشر للطلاب إلا بعد موافقته.</p>
+    <fieldset>
+      <label>اسم الكورس<input name="title" required maxlength="160" value="${esc(c.title||"")}"></label>
+      <div class="form-grid">
+        <label>المادة<input name="subject" required maxlength="100" value="${esc(c.subject||me.subject||"")}"></label>
+        <label>الصف<select name="grade">${GRADES.map(g=>`<option ${c.grade===g?"selected":""}>${esc(g)}</option>`).join("")}</select></label>
+      </div>
+      <div class="form-grid">
+        <label>السعر (جنيه)<input name="price" type="number" min="0" max="100000" value="${esc(c.price??0)}"></label>
+        <label>الباقة<input name="pkg" required maxlength="100" value="${esc(c.pkg||"الباقة الأساسية")}"></label>
+      </div>
+      <div class="form-grid">
+        <label>تاريخ البدء<input name="start" maxlength="80" value="${esc(c.start||"")}"></label>
+        <label>تاريخ الانتهاء<input name="end" maxlength="80" value="${esc(c.end||"")}"></label>
+      </div>
+      <label class="permission-check"><input type="checkbox" name="mandatory" ${c.mandatory?"checked":""}> كورس إلزامي</label>
+      <label>وصف الكورس<textarea name="desc" rows="3" maxlength="2000">${esc(c.desc||"")}</textarea></label>
+      <div class="card-actions" style="margin-top:12px">
+        <button type="submit" class="btn green">إرسال للموافقة</button>
+        <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+      </div>
+    </fieldset>
+    <p role="status"></p>
+  </form>`);
+}
+async function submitTeacherCourseEdit(form){
+  const el=form.elements,state=form.querySelector("[role=status]"),group=form.querySelector("fieldset");
+  const cid=form.dataset.cid,tid=form.dataset.tid,tname=form.dataset.tname;
+  const c=course(cid);if(!c){state.textContent="الكورس غير موجود";return}
+  const title=el.title.value.trim(),subject=el.subject.value.trim();
+  if(!title||!subject){state.textContent="أدخل اسم الكورس والمادة";return}
+  const payload={
+    title,subject,grade:el.grade.value,
+    price:Math.max(0,Math.min(100000,Number(el.price.value)||0)),
+    pkg:el.pkg.value.trim()||"الباقة الأساسية",
+    mandatory:Boolean(el.mandatory.checked),
+    desc:el.desc.value.trim(),
+    start:el.start.value.trim(),
+    end:el.end.value.trim()
+  };
+  const change={teacherId:tid,teacherName:tname,courseId:cid,courseTitle:c.title,changeType:"course_update",lessonId:"",payload,summary:`تعديل بيانات الكورس: ${title}`};
+  group.disabled=true;state.textContent="جاري إرسال الطلب للأدمن…";
+  try{
+    if(isCloudUser()){
+      await window.FRAME_FB.submitTeacherChange(change);
+      await syncRoleFromCloud();
+    }else{
+      DB.teacherChanges=[{id:`tc_${Date.now()}`,teacherUid:session?.id||tid,...change,status:"pending",adminNote:"",createdAt:new Date().toISOString()},...(DB.teacherChanges||[])];
+      save();render();
+    }
+    if(form.isConnected)closeModal();
+    toast("تم إرسال تعديل الكورس بانتظار موافقة الأدمن");
+  }catch(e){
+    console.error("submitTeacherCourseEdit failed:",e);
+    state.textContent="تعذّر إرسال الطلب. تأكد من تفعيل حسابك ونشر قواعد Firebase.";
+  }finally{group.disabled=false}
+}
+function teacherRequestNewCourseModal(tid){
+  const me=teacher(tid)||getLoggedInTeacherProfile().profile;
+  if(!me){toast("حسابك غير مرتبط بملف مدرس بعد");return}
+  modal(`<form class="editor-form" data-tid="${esc(me.id)}" data-tname="${esc(me.name)}" onsubmit="event.preventDefault();submitTeacherNewCourse(this)">
+    <h3>اقتراح كورس جديد</h3>
+    <p class="sub">سيظهر الكورس للطلاب بعد موافقة الأدمن.</p>
+    <fieldset>
+      <label>اسم الكورس<input name="title" required maxlength="160" placeholder="مثال: شرح الفصل الأول فيزياء"></label>
+      <div class="form-grid">
+        <label>المادة<input name="subject" required maxlength="100" value="${esc(me.subject||"")}"></label>
+        <label>الصف<select name="grade">${GRADES.map(g=>`<option ${(me.grades||[])[0]===g?"selected":""}>${esc(g)}</option>`).join("")}</select></label>
+      </div>
+      <div class="form-grid">
+        <label>السعر (جنيه)<input name="price" type="number" min="0" max="100000" value="0"></label>
+        <label>الباقة<input name="pkg" required maxlength="100" value="الباقة الأساسية"></label>
+      </div>
+      <div class="form-grid">
+        <label>تاريخ البدء<input name="start" maxlength="80" placeholder="اختياري"></label>
+        <label>تاريخ الانتهاء<input name="end" maxlength="80" placeholder="اختياري"></label>
+      </div>
+      <label class="permission-check"><input type="checkbox" name="mandatory"> كورس إلزامي</label>
+      <label>وصف الكورس<textarea name="desc" rows="3" maxlength="2000" placeholder="نبذة عن محتوى الكورس"></textarea></label>
+      <div class="card-actions" style="margin-top:12px">
+        <button type="submit" class="btn green">إرسال للموافقة</button>
+        <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+      </div>
+    </fieldset>
+    <p role="status"></p>
+  </form>`);
+}
+async function submitTeacherNewCourse(form){
+  const el=form.elements,state=form.querySelector("[role=status]"),group=form.querySelector("fieldset");
+  const tid=form.dataset.tid,tname=form.dataset.tname;
+  const title=el.title.value.trim(),subject=el.subject.value.trim();
+  if(!title||!subject){state.textContent="أدخل اسم الكورس والمادة";return}
+  const payload={
+    title,subject,grade:el.grade.value,
+    price:Math.max(0,Math.min(100000,Number(el.price.value)||0)),
+    pkg:el.pkg.value.trim()||"الباقة الأساسية",
+    mandatory:Boolean(el.mandatory.checked),
+    desc:el.desc.value.trim(),
+    start:el.start.value.trim(),
+    end:el.end.value.trim()
+  };
+  const change={teacherId:tid,teacherName:tname,courseId:"",courseTitle:title,changeType:"course_create",lessonId:"",payload,summary:`إضافة كورس جديد: ${title} (${payload.price} جنيه)`};
+  group.disabled=true;state.textContent="جاري إرسال الطلب للأدمن…";
+  try{
+    if(isCloudUser()){
+      await window.FRAME_FB.submitTeacherChange(change);
+      await syncRoleFromCloud();
+    }else{
+      DB.teacherChanges=[{id:`tc_${Date.now()}`,teacherUid:session?.id||tid,...change,status:"pending",adminNote:"",createdAt:new Date().toISOString()},...(DB.teacherChanges||[])];
+      save();render();
+    }
+    if(form.isConnected)closeModal();
+    toast("تم إرسال اقتراح الكورس بانتظار موافقة الأدمن");
+  }catch(e){
+    console.error("submitTeacherNewCourse failed:",e);
+    state.textContent="تعذّر إرسال الطلب. تأكد من تفعيل حسابك ونشر قواعد Firebase.";
+  }finally{group.disabled=false}
+}
+function teacherRequestLessonModal(cid,index=-1){
+  const c=course(cid);if(!c)return;
+  const info=getLoggedInTeacherProfile();
+  const me=info.profile;
+  if(!me){toast("حسابك غير مرتبط بملف مدرس بعد");return}
+  if(String(c.teacherId)!==String(me.id)&&!guard("admin")){toast("مش من صلاحياتك");return}
+  const isEdit=index>=0&&Array.isArray(c.lessons)&&c.lessons[index];
+  const lesson=isEdit?c.lessons[index]:null;
+  const defKind=isEdit?"keep":"youtube";
+  modal(`<form class="editor-form" data-cid="${esc(c.id)}" data-tid="${esc(me.id)}" data-tname="${esc(me.name)}" data-lid="${esc(lesson?.id||"")}" data-edit="${isEdit?"1":"0"}" onsubmit="event.preventDefault();submitTeacherLesson(this)">
+    <h3>${isEdit?`طلب تعديل درس · ${esc(lesson.title)}`:`طلب إضافة درس / فيديو · ${esc(c.title)}`}</h3>
+    <p class="sub">سيُرسل الدرس لمراجعة الأدمن ويُنشر للطلاب بعد موافقته.</p>
+    <fieldset>
+      <label>عنوان الدرس<input name="title" required maxlength="160" value="${esc(lesson?.title||"")}" placeholder="مثال: الدرس الأول — مقدمة"></label>
+      <label>نوع المحتوى
+        <select name="kind" onchange="onTeacherLessonKindChange(this.form)">
+          ${isEdit?`<option value="keep" selected>تعديل العنوان فقط (الإبقاء على الفيديو/الملف الحالي)</option>`:""}
+          <option value="youtube" ${defKind==="youtube"?"selected":""}>فيديو يوتيوب (رابط أو معرّف)</option>
+          <option value="storage_url">رابط فيديو مباشر (Cloudinary / Firebase)</option>
+          <option value="pdf_url">ملف PDF (رابط https://)</option>
+        </select>
+      </label>
+      <div id="tlYtWrap" style="${defKind==="youtube"?"":"display:none"}">
+        <label>رابط فيديو يوتيوب<input name="youtube" dir="ltr" placeholder="https://www.youtube.com/watch?v=... أو https://youtu.be/..."></label>
+      </div>
+      <div id="tlVidWrap" style="display:none">
+        <label>رابط الفيديو المباشر<input name="videoUrl" dir="ltr" placeholder="https://res.cloudinary.com/.../video/upload/..."></label>
+      </div>
+      <div id="tlPdfWrap" style="display:none">
+        <label>رابط ملف PDF<input name="pdfUrl" dir="ltr" placeholder="https://...file.pdf"></label>
+      </div>
+      <div class="card-actions" style="margin-top:12px">
+        <button type="submit" class="btn green">إرسال للموافقة</button>
+        <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+      </div>
+    </fieldset>
+    <p role="status"></p>
+  </form>`);
+}
+function onTeacherLessonKindChange(form){
+  const k=form.elements.kind.value;
+  const yt=form.querySelector("#tlYtWrap"),vid=form.querySelector("#tlVidWrap"),pdf=form.querySelector("#tlPdfWrap");
+  if(yt)yt.style.display=k==="youtube"?"":"none";
+  if(vid)vid.style.display=k==="storage_url"?"":"none";
+  if(pdf)pdf.style.display=k==="pdf_url"?"":"none";
+}
+async function submitTeacherLesson(form){
+  const el=form.elements,state=form.querySelector("[role=status]"),group=form.querySelector("fieldset");
+  const cid=form.dataset.cid,tid=form.dataset.tid,tname=form.dataset.tname,lid=form.dataset.lid,isEdit=form.dataset.edit==="1";
+  const c=course(cid);if(!c){state.textContent="الكورس غير موجود";return}
+  const title=el.title.value.trim(),kind=el.kind.value;
+  if(!title){state.textContent="أدخل عنوان الدرس";return}
+  let source=null;
+  if(kind==="youtube"){
+    const key=youtubeId(el.youtube.value);
+    if(!key){state.textContent="أدخل رابط فيديو يوتيوب صالح";return}
+    source={kind:"youtube",value:key};
+  }else if(kind==="storage_url"){
+    const u=String(el.videoUrl.value||"").trim();
+    if(!/^https:\/\/(firebasestorage\.googleapis\.com\/v0\/b\/frame-edu-42b9d\.firebasestorage\.app\/o\/videos%2F|res\.cloudinary\.com\/p62r4twp\/video\/upload\/)/.test(u)){
+      state.textContent="أدخل رابط فيديو مباشر صالح من Cloudinary أو Firebase Storage";return;
+    }
+    source={kind:"storage",value:u};
+  }else if(kind==="pdf_url"){
+    const u=safePdfUrl(el.pdfUrl.value);
+    if(!u){state.textContent="أدخل رابط PDF صالح يبدأ بـ https://";return}
+    source={kind:"pdf",value:u};
+  }
+  const changeType=isEdit?"lesson_update":"lesson_add";
+  const payload=source?{title,source}:{title};
+  const kindLabel=source?(source.kind==="youtube"?"فيديو يوتيوب":source.kind==="pdf"?"ملف PDF":"فيديو مباشر"):"عنوان فقط";
+  const summary=isEdit?`تعديل درس «${title}» (${kindLabel})`:`إضافة درس جديد «${title}» (${kindLabel})`;
+  const change={teacherId:tid,teacherName:tname,courseId:cid,courseTitle:c.title,changeType,lessonId:isEdit?lid:"",payload,summary};
+  group.disabled=true;state.textContent="جاري إرسال الدرس للأدمن…";
+  try{
+    if(isCloudUser()){
+      await window.FRAME_FB.submitTeacherChange(change);
+      await syncRoleFromCloud();
+    }else{
+      DB.teacherChanges=[{id:`tc_${Date.now()}`,teacherUid:session?.id||tid,...change,status:"pending",adminNote:"",createdAt:new Date().toISOString()},...(DB.teacherChanges||[])];
+      save();render();
+    }
+    if(form.isConnected)closeModal();
+    toast("تم إرسال الدرس بانتظار موافقة الأدمن");
+  }catch(e){
+    console.error("submitTeacherLesson failed:",e);
+    state.textContent="تعذّر إرسال الدرس. تأكد من تفعيل حسابك ونشر قواعد Firebase.";
+  }finally{group.disabled=false}
+}
+function teacherRequestDeleteLesson(cid,index){
+  const c=course(cid);if(!c||!Array.isArray(c.lessons)||!c.lessons[index])return;
+  const info=getLoggedInTeacherProfile();
+  const me=info.profile;
+  if(!me){toast("حسابك غير مرتبط بملف مدرس بعد");return}
+  const l=c.lessons[index];
+  modal(`<div class="editor-form">
+    <h3>طلب حذف درس</h3>
+    <p>سيتم إرسال طلب حذف الدرس <b>«${esc(l.title)}»</b> من كورس <b>«${esc(c.title)}»</b> للأدمن للموافقة.</p>
+    <div class="card-actions" style="margin-top:12px">
+      <button type="button" class="btn red" onclick="submitTeacherDeleteLesson('${esc(cid)}','${esc(l.id)}','${esc(me.id)}','${esc(me.name)}')">إرسال طلب الحذف</button>
+      <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+    </div>
+  </div>`);
+}
+async function submitTeacherDeleteLesson(cid,lid,tid,tname){
+  const c=course(cid);if(!c){closeModal();return}
+  const l=(c.lessons||[]).find(x=>String(x.id)===String(lid));
+  const title=l?l.title:lid;
+  const change={teacherId:tid,teacherName:tname,courseId:cid,courseTitle:c.title,changeType:"lesson_delete",lessonId:String(lid),payload:{title},summary:`طلب حذف الدرس «${title}»`};
+  try{
+    if(isCloudUser()){
+      await window.FRAME_FB.submitTeacherChange(change);
+      await syncRoleFromCloud();
+    }else{
+      DB.teacherChanges=[{id:`tc_${Date.now()}`,teacherUid:session?.id||tid,...change,status:"pending",adminNote:"",createdAt:new Date().toISOString()},...(DB.teacherChanges||[])];
+      save();render();
+    }
+    closeModal();
+    toast("تم إرسال طلب حذف الدرس للأدمن");
+  }catch(e){
+    console.error("submitTeacherDeleteLesson failed:",e);
+    toast("تعذّر إرسال طلب الحذف");
+  }
+}
+function renderTeacherCoursesTab(me,myCourses,myEnroll,myChanges){
+  const canDirect=hasPermission("manageCourses");
+  return `<div class="panel">
+    <div class="sec-head" style="margin-bottom:12px">
+      <div><h2 style="margin:0">كورساتي (${myCourses.length})</h2><p class="sub">يمكنك تعديل بيانات كورساتك وإضافة الدروس والفيديوهات، وتُنشر التعديلات للطلاب بعد موافقة الأدمن.</p></div>
+      <button type="button" class="btn green sm" onclick="${canDirect?`addCourse('${esc(me.id)}')`:`teacherRequestNewCourseModal('${esc(me.id)}')`}">${canDirect?"+ إضافة كورس":"+ اقتراح كورس جديد"}</button>
+    </div>
+    ${myCourses.length?myCourses.map(c=>{
+      const stuCount=myEnroll.filter(e=>String(e.courseId)===String(c.id)).length;
+      const lessCount=Array.isArray(c.lessons)?c.lessons.length:0;
+      const pendCount=myChanges.filter(ch=>String(ch.courseId)===String(c.id)&&ch.status==="pending").length;
+      return `<div class="td-course-card">
+        <div class="td-course-head">
+          <div>
+            <h3>${esc(c.title)}</h3>
+            <div class="badges">
+              <span class="badge">${esc(c.subject||"")}</span>
+              <span class="badge">${esc(c.grade||"")}</span>
+              <span class="badge grn">${c.price?esc(c.price)+" جنيه":"مجاني"}</span>
+              <span class="badge">${lessCount} درس</span>
+              <span class="badge">${stuCount} طالب مشترك</span>
+              ${pendCount?`<span class="badge ylw">${pendCount} طلب بانتظار الموافقة</span>`:""}
+            </div>
+          </div>
+          <div class="card-actions" style="margin:0">
+            <button type="button" class="btn sm" onclick="${canDirect?`editCourse('${esc(c.id)}','${esc(me.id)}')`:`teacherRequestCourseEditModal('${esc(c.id)}')`}">تعديل الكورس</button>
+            <button type="button" class="btn ghost sm" onclick="teacherCourseFilter='${esc(c.id)}';teacherSec='lessons';render()">الدروس والفيديوهات</button>
+            <button type="button" class="btn ghost sm" onclick="teacherCourseFilter='${esc(c.id)}';teacherSec='students';render()">الطلاب (${stuCount})</button>
+          </div>
+        </div>
+        ${c.desc?`<p class="muted" style="margin:0;font-size:13px">${esc(c.desc)}</p>`:""}
+      </div>`;
+    }).join(""):`<p class="muted" style="text-align:center;padding:20px">لا توجد كورسات مضافة لك حالياً.</p>`}
+  </div>`;
+}
+function renderTeacherLessonsTab(me,myCourses,myChanges){
+  const canDirect=hasPermission("manageLessons");
+  if(canDirect)return lessonManager(me.id);
+  const filtered=teacherCourseFilter?myCourses.filter(c=>String(c.id)===String(teacherCourseFilter)):myCourses;
+  return `<div class="panel">
+    <div class="sec-head" style="margin-bottom:10px">
+      <div><h2 style="margin:0">دروسي والفيديوهات</h2><p class="sub">أضف دروساً أو فيديوهات يوتيوب أو روابط PDF وستصل للأدمن للموافقة والنشر.</p></div>
+    </div>
+    ${myCourses.length>1?`<div class="tc-filter-bar">
+      <select onchange="teacherCourseFilter=this.value;render()">
+        <option value="">كل الكورسات (${myCourses.length})</option>
+        ${myCourses.map(c=>`<option value="${esc(c.id)}" ${String(teacherCourseFilter)===String(c.id)?"selected":""}>${esc(c.title)}</option>`).join("")}
+      </select>
+    </div>`:""}
+    ${filtered.length?filtered.map(c=>{
+      const lessons=Array.isArray(c.lessons)?c.lessons:[];
+      const pendForCourse=myChanges.filter(ch=>String(ch.courseId)===String(c.id)&&ch.status==="pending"&&ch.changeType.startsWith("lesson_"));
+      return `<div class="td-course-card">
+        <div class="td-course-head">
+          <div>
+            <h3>${esc(c.title)}</h3>
+            <span class="badge">${lessons.length} درس منشور</span>
+            ${pendForCourse.length?`<span class="badge ylw">${pendForCourse.length} بانتظار موافقة الأدمن</span>`:""}
+          </div>
+          <button type="button" class="btn green sm" onclick="teacherRequestLessonModal('${esc(c.id)}',-1)">+ إضافة درس / فيديو</button>
+        </div>
+        <div>
+          ${lessons.length?lessons.map((l,idx)=>`<div class="td-lesson-row">
+            <div><b>${idx+1}. ${esc(l.title)}</b> <span class="badge">${l.pdf?"PDF":"فيديو"}</span></div>
+            <div class="card-actions" style="margin:0">
+              <button type="button" class="btn ghost sm" onclick="teacherRequestLessonModal('${esc(c.id)}',${idx})">تعديل</button>
+              <button type="button" class="btn red sm" onclick="teacherRequestDeleteLesson('${esc(c.id)}',${idx})">طلب حذف</button>
+            </div>
+          </div>`).join(""):`<p class="muted" style="margin:6px 0">لا توجد دروس منشورة في هذا الكورس بعد.</p>`}
+        </div>
+        ${pendForCourse.length?`<div style="margin-top:6px"><small class="muted"><b>طلبات دروس بانتظار الموافقة:</b></small>${pendForCourse.map(ch=>`<div class="td-lesson-row" style="background:#fffbeb;border-color:#fde68a">
+          <div><span class="badge ylw">${esc(CHANGE_TYPE_LABEL[ch.changeType]||ch.changeType)}</span> ${esc(ch.summary||ch.payload?.title||"")}</div>
+          ${tcSourcePreviewLink(ch.payload?.source)}
+        </div>`).join("")}</div>`:""}
+      </div>`;
+    }).join(""):`<p class="muted" style="text-align:center;padding:20px">لا توجد كورسات لعرض دروسها.</p>`}
+  </div>`;
+}
+function renderTeacherStudentsTab(myCourses,myEnroll){
+  const q=String(teacherStudentSearch||"").trim().toLowerCase();
+  const rows=myEnroll
+    .filter(e=>!teacherCourseFilter||String(e.courseId)===String(teacherCourseFilter))
+    .map(e=>{
+      const c=course(e.courseId);
+      const stu=student(e.studentId);
+      return {
+        enrollmentId:e.id,
+        studentId:e.studentId,
+        name:e.studentName||stu?.name||"طالب",
+        grade:stu?.grade||"",
+        courseId:e.courseId,
+        courseTitle:c?.title||e.courseId,
+        dateStr:formatTcDate(e.createdAt),
+      };
+    })
+    .filter(r=>!q||r.name.toLowerCase().includes(q)||r.courseTitle.toLowerCase().includes(q));
+  const uniqueStudents=new Set(rows.map(r=>String(r.studentId))).size;
+  return `<div class="panel">
+    <div class="sec-head" style="margin-bottom:10px">
+      <div><h2 style="margin:0">طلابي المشتركين (${uniqueStudents} طالب · ${rows.length} اشتراك)</h2><p class="sub">قائمة الطلاب المشتركين في كورساتك فقط.</p></div>
+    </div>
+    <div class="tc-filter-bar">
+      <input type="search" placeholder="ابحث باسم الطالب أو الكورس…" value="${esc(teacherStudentSearch)}" oninput="teacherStudentSearch=this.value;render()">
+      <select onchange="teacherCourseFilter=this.value;render()">
+        <option value="">كل الكورسات (${myCourses.length})</option>
+        ${myCourses.map(c=>`<option value="${esc(c.id)}" ${String(teacherCourseFilter)===String(c.id)?"selected":""}>${esc(c.title)}</option>`).join("")}
+      </select>
+      ${teacherCourseFilter||teacherStudentSearch?`<button type="button" class="btn ghost sm" onclick="teacherCourseFilter='';teacherStudentSearch='';render()">مسح الفلتر</button>`:""}
+    </div>
+    <div class="table-wrap"><table class="tbl"><thead><tr><th>الطالب</th><th>الكورس</th><th>تاريخ الاشتراك</th></tr></thead><tbody>
+      ${rows.length?rows.map(r=>`<tr>
+        <td><b>${esc(r.name)}</b>${r.grade?`<br><small class="muted">${esc(r.grade)}</small>`:""}</td>
+        <td>${esc(r.courseTitle)}</td>
+        <td><small>${esc(r.dateStr)}</small></td>
+      </tr>`).join(""):`<tr><td colspan="3" class="muted" style="text-align:center;padding:18px">لا يوجد طلاب مطابقون للبحث حالياً.</td></tr>`}
+    </tbody></table></div>
+  </div>`;
+}
+function renderTeacherRequestsTab(myChanges){
+  const list=[...(myChanges||[])].sort((a,b)=>{
+    const at=a.createdAt?.seconds||new Date(a.createdAt||0).getTime()/1000||0;
+    const bt=b.createdAt?.seconds||new Date(b.createdAt||0).getTime()/1000||0;
+    return bt-at;
+  });
+  return `<div class="panel">
+    <h2 style="margin-top:0">طلبات التعديل والموافقة (${list.length})</h2>
+    <p class="sub">هنا تتابع حالة كل تعديل أو درس أرسلته للأدمن.</p>
+    ${list.length?list.map(ch=>{
+      const st=CHANGE_STATUS_META[ch.status]||CHANGE_STATUS_META.pending;
+      return `<div class="tc-card is-${esc(ch.status||"pending")}">
+        <div class="tc-head">
+          <div class="tc-meta">
+            <span class="badge">${esc(CHANGE_TYPE_LABEL[ch.changeType]||ch.changeType)}</span>
+            <span class="badge ${st.cls}">${st.label}</span>
+            ${ch.courseTitle?`<b>${esc(ch.courseTitle)}</b>`:""}
+          </div>
+          <small class="muted">${esc(formatTcDate(ch.createdAt))}</small>
+        </div>
+        <div>${esc(ch.summary||"—")}</div>
+        ${tcSourcePreviewLink(ch.payload?.source)}
+        ${ch.adminNote?`<div class="tc-note ${ch.status==="rejected"?"is-rejected":""}"><b>ملاحظة الأدمن:</b> ${esc(ch.adminNote)}</div>`:""}
+      </div>`;
+    }).join(""):`<p class="muted" style="text-align:center;padding:20px">لم ترسل أي طلبات تعديل بعد.</p>`}
+  </div>`;
+}
+function renderTeacherReviewsAdmin(){
+  const all=[...(DB.teacherChanges||[])].sort((a,b)=>{
+    const ap=a.status==="pending"?0:1,bp=b.status==="pending"?0:1;
+    if(ap!==bp)return ap-bp;
+    const at=a.createdAt?.seconds||new Date(a.createdAt||0).getTime()/1000||0;
+    const bt=b.createdAt?.seconds||new Date(b.createdAt||0).getTime()/1000||0;
+    return bt-at;
+  });
+  const q=String(tcReviewSearch||"").trim().toLowerCase();
+  const filtered=all.filter(ch=>{
+    if(tcReviewFilter!=="all"&&ch.status!==tcReviewFilter)return false;
+    if(!q)return true;
+    return String(ch.teacherName||"").toLowerCase().includes(q)||String(ch.courseTitle||"").toLowerCase().includes(q)||String(ch.summary||"").toLowerCase().includes(q);
+  });
+  const counts={
+    all:all.length,
+    pending:all.filter(x=>x.status==="pending").length,
+    approved:all.filter(x=>x.status==="approved").length,
+    rejected:all.filter(x=>x.status==="rejected").length,
+  };
+  return `<div class="panel">
+    <div class="sec-head" style="margin-bottom:10px">
+      <div><h2 style="margin:0">مراجعات تعديلات المدرسين</h2><p class="sub">راجع تعديلات الكورسات والدروس والفيديوهات المرسلة من المدرسين ووافق عليها لنشرها مباشرة للطلاب.</p></div>
+    </div>
+    <div class="tc-filter-bar">
+      <button type="button" class="btn sm ${tcReviewFilter==="pending"?"":"ghost"}" onclick="tcReviewFilter='pending';render()">قيد المراجعة (${counts.pending})</button>
+      <button type="button" class="btn sm ${tcReviewFilter==="approved"?"":"ghost"}" onclick="tcReviewFilter='approved';render()">تمت الموافقة (${counts.approved})</button>
+      <button type="button" class="btn sm ${tcReviewFilter==="rejected"?"":"ghost"}" onclick="tcReviewFilter='rejected';render()">مرفوض (${counts.rejected})</button>
+      <button type="button" class="btn sm ${tcReviewFilter==="all"?"":"ghost"}" onclick="tcReviewFilter='all';render()">الكل (${counts.all})</button>
+      <input type="search" placeholder="ابحث باسم المدرس أو الكورس…" value="${esc(tcReviewSearch)}" oninput="tcReviewSearch=this.value;render()">
+    </div>
+    ${filtered.length?filtered.map(ch=>{
+      const st=CHANGE_STATUS_META[ch.status]||CHANGE_STATUS_META.pending;
+      const p=ch.payload||{};
+      const curCourse=ch.courseId?course(ch.courseId):null;
+      let detailsHtml="";
+      if(ch.changeType==="course_update"||ch.changeType==="course_create"){
+        detailsHtml=`<div class="tc-diff">
+          <div class="tc-diff-item"><small>اسم الكورس</small><b>${esc(p.title||"—")}</b>${curCourse&&curCourse.title!==p.title?`<small>الحالي: ${esc(curCourse.title)}</small>`:""}</div>
+          <div class="tc-diff-item"><small>المادة / الصف</small><span>${esc(p.subject||"—")} — ${esc(p.grade||"—")}</span></div>
+          <div class="tc-diff-item"><small>السعر</small><span>${Number(p.price)||0} جنيه</span>${curCourse&&Number(curCourse.price)!==Number(p.price)?`<small>الحالي: ${curCourse.price} جنيه</small>`:""}</div>
+          <div class="tc-diff-item"><small>الباقة</small><span>${esc(p.pkg||"—")}</span></div>
+          ${p.desc?`<div class="tc-diff-item" style="grid-column:1/-1"><small>الوصف المقترح</small><span>${esc(p.desc)}</span></div>`:""}
+        </div>`;
+      }else if(ch.changeType==="lesson_add"||ch.changeType==="lesson_update"){
+        detailsHtml=`<div class="tc-diff">
+          <div class="tc-diff-item"><small>عنوان الدرس</small><b>${esc(p.title||"—")}</b></div>
+          <div class="tc-diff-item"><small>المحتوى</small>${tcSourcePreviewLink(p.source)||"<span>تعديل العنوان فقط</span>"}</div>
+        </div>`;
+      }else if(ch.changeType==="lesson_delete"){
+        detailsHtml=`<div class="tc-note is-rejected">المدرس يطلب حذف الدرس: <b>«${esc(p.title||ch.lessonId)}»</b></div>`;
+      }
+      return `<div class="tc-card is-${esc(ch.status||"pending")}">
+        <div class="tc-head">
+          <div class="tc-meta">
+            <span class="badge">${esc(CHANGE_TYPE_LABEL[ch.changeType]||ch.changeType)}</span>
+            <span class="badge ${st.cls}">${st.label}</span>
+            <b>المدرس: ${esc(ch.teacherName||"—")}</b>
+            ${ch.courseTitle?`<span class="muted">· ${esc(ch.courseTitle)}</span>`:""}
+          </div>
+          <small class="muted">${esc(formatTcDate(ch.createdAt))}</small>
+        </div>
+        ${detailsHtml}
+        ${ch.adminNote?`<div class="tc-note ${ch.status==="rejected"?"is-rejected":""}"><b>ملاحظة الأدمن:</b> ${esc(ch.adminNote)}</div>`:""}
+        ${ch.status==="pending"?`<div class="card-actions" style="margin:0">
+          <button type="button" class="btn green sm" onclick="approveTeacherChange('${esc(ch.id)}',this)">✓ موافقة وتطبيق</button>
+          <button type="button" class="btn red sm" onclick="openRejectTeacherChangeModal('${esc(ch.id)}')">✕ رفض (مع سبب)</button>
+        </div>`:""}
+      </div>`;
+    }).join(""):`<p class="muted" style="text-align:center;padding:22px">لا توجد طلبات في هذا التصنيف حالياً.</p>`}
+  </div>`;
+}
+async function approveTeacherChange(id,btn){
+  if(!guard("admin")){toast("مش من صلاحياتك");return}
+  if(btn){btn.disabled=true;btn.textContent="جاري التطبيق…"}
+  try{
+    if(isCloudUser()){
+      await window.FRAME_FB.reviewTeacherChange(id,true,"");
+      await Promise.all([syncPublicFromCloud(),syncRoleFromCloud()]);
+    }else{
+      const ch=(DB.teacherChanges||[]).find(x=>String(x.id)===String(id));
+      if(ch){
+        const p=ch.payload||{};
+        if(ch.changeType==="course_update"){const c=course(ch.courseId);if(c)Object.assign(c,p)}
+        else if(ch.changeType==="course_create"){DB.courses.push({id:`c_${Date.now()}`,teacherId:ch.teacherId,lessons:[],...p})}
+        else if(ch.changeType==="lesson_add"){const c=course(ch.courseId);if(c){c.lessons=[...(c.lessons||[]),{id:Date.now(),title:p.title,parts:[p.source?.kind==="pdf"?"PDF":"شرح"],video:p.source?.kind!=="pdf",pdf:p.source?.kind==="pdf"}]}}
+        else if(ch.changeType==="lesson_update"){const c=course(ch.courseId);const l=c&&(c.lessons||[]).find(x=>String(x.id)===String(ch.lessonId));if(l)l.title=p.title}
+        else if(ch.changeType==="lesson_delete"){const c=course(ch.courseId);if(c)c.lessons=(c.lessons||[]).filter(x=>String(x.id)!==String(ch.lessonId))}
+        ch.status="approved";save();render();
+      }
+    }
+    toast("تمت الموافقة وتطبيق التعديل بنجاح ✓");
+  }catch(e){
+    console.error("approveTeacherChange failed:",e);
+    toast("تعذّر تطبيق التعديل. راجع صلاحياتك وبيانات الطلب.");
+    if(btn){btn.disabled=false;btn.textContent="✓ موافقة وتطبيق"}
+  }
+}
+function openRejectTeacherChangeModal(id){
+  const ch=(DB.teacherChanges||[]).find(x=>String(x.id)===String(id));
+  if(!ch)return;
+  modal(`<form class="editor-form" data-id="${esc(ch.id)}" onsubmit="event.preventDefault();submitRejectTeacherChange(this)">
+    <h3>رفض طلب التعديل</h3>
+    <p class="sub">${esc(ch.teacherName||"")} — ${esc(ch.summary||"")}</p>
+    <label>سبب الرفض (يظهر للمدرس)<textarea name="note" rows="3" maxlength="500" placeholder="اكتب السبب أو التعديل المطلوب قبل الإرسال مرة أخرى"></textarea></label>
+    <div class="card-actions" style="margin-top:12px">
+      <button type="submit" class="btn red">تأكيد الرفض</button>
+      <button type="button" class="btn ghost" onclick="closeModal()">إلغاء</button>
+    </div>
+  </form>`);
+}
+async function submitRejectTeacherChange(form){
+  const id=form.dataset.id,note=form.elements.note.value.trim();
+  const btn=form.querySelector('button[type="submit"]');
+  if(btn){btn.disabled=true;btn.textContent="جاري الحفظ…"}
+  try{
+    if(isCloudUser()){
+      await window.FRAME_FB.reviewTeacherChange(id,false,note);
+      await syncRoleFromCloud();
+    }else{
+      const ch=(DB.teacherChanges||[]).find(x=>String(x.id)===String(id));
+      if(ch){ch.status="rejected";ch.adminNote=note;save();render()}
+    }
+    closeModal();
+    toast("تم رفض الطلب وإرسال الملاحظة للمدرس");
+  }catch(e){
+    console.error("submitRejectTeacherChange failed:",e);
+    toast("تعذّر رفض الطلب");
+    if(btn){btn.disabled=false;btn.textContent="تأكيد الرفض"}
+  }
+}
+
 function adminPage(){if(!preview&&!isCloudAdmin())return googleAccount();if(!guard("admin"))return `<div class="wrap"><div class="panel"><h1>لوحة تحكم الأدمن</h1><p>الصفحة دي للأدمن بس.</p><button class="btn" onclick="demoLogin('admin')">دخول أدمن تجريبي</button></div></div>`;
-const secs=[["overview","نظرة عامة"],["homeBuilder","الصفحة الرئيسية والودجات"],["branding","الهوية واللوجو والألوان"],["menus","القوائم والهيدر والفوتر"],["members","الأعضاء والصلاحيات"],["students","المشتركين"],["teachers","المدرسين"],["subjects","المواد والصفوف"],["courses","الكورسات والباقات"],["lessons","الدروس"],["enrollments","الاشتراكات وطلبات الدفع"],["paymentSettings","إعدادات الدفع"],["results","الواجبات والامتحانات"],["forum","المنتدى"],["sessions","الجلسات المباشرة"],["join","طلبات الانضمام"],["support","تذاكر الدعم"],["settings","إعدادات ونسخ احتياطي"]];
+const pendTcCount=(DB.teacherChanges||[]).filter(c=>c.status==="pending").length;
+const secs=[["overview","نظرة عامة"],["homeBuilder","الصفحة الرئيسية والودجات"],["branding","الهوية واللوجو والألوان"],["menus","القوائم والهيدر والفوتر"],["members","الأعضاء والصلاحيات"],["students","المشتركين"],["teachers","المدرسين"],["subjects","المواد والصفوف"],["courses","الكورسات والباقات"],["lessons","الدروس"],["teacherReviews",`مراجعات المدرسين${pendTcCount?` (${pendTcCount})`:""}`],["enrollments","الاشتراكات وطلبات الدفع"],["paymentSettings","إعدادات الدفع"],["results","الواجبات والامتحانات"],["forum","المنتدى"],["sessions","الجلسات المباشرة"],["join","طلبات الانضمام"],["support","تذاكر الدعم"],["settings","إعدادات ونسخ احتياطي"]];
 let body="";
-if(adminSec==="overview")body=overviewCards([["مشترك",DB.students.length],["مدرس",DB.teachers.length],["كورس",DB.courses.length],["اشتراك",DB.enrollments.length],["طلب دفع معلّق",(DB.requests||[]).filter(r=>(r.paymentStatus||"pending_verification")==="pending_verification").length],["تذكرة دعم",DB.support.filter(s=>s.status==="مفتوحة").length]])
-+`<div class="panel"><h3>إدارة المنصة</h3><p>${preview?"معاينة محلية":"الإدارة بحساب جوجل"}</p><div class="card-actions"><button class="btn" onclick="adminSec='students';render()">المشتركين</button><button class="btn" onclick="adminSec='teachers';selectedAdminTeacherId='';render()">المدرسين</button><button class="btn" onclick="adminSec='courses';render()">الكورسات والباقات</button><button class="btn" onclick="adminSec='lessons';render()">الدروس والفيديوهات</button><button class="btn" onclick="adminSec='paymentSettings';render()">إعدادات الدفع</button><button class="btn" onclick="adminSec='enrollments';render()">مراجعة طلبات الدفع</button>${isCloudAdmin()?`<button class="btn green" id="seedBtn" onclick="seedCloudNow()">تعبئة محتوى تجريبي</button>`:""}</div></div>`;
+if(adminSec==="overview")body=overviewCards([["مشترك",DB.students.length],["مدرس",DB.teachers.length],["كورس",DB.courses.length],["اشتراك",DB.enrollments.length],["طلب دفع معلّق",(DB.requests||[]).filter(r=>(r.paymentStatus||"pending_verification")==="pending_verification").length],["مراجعة مدرس معلّقة",pendTcCount],["تذكرة دعم",DB.support.filter(s=>s.status==="مفتوحة").length]])
++`<div class="panel"><h3>إدارة المنصة</h3><p>${preview?"معاينة محلية":"الإدارة بحساب جوجل"}</p><div class="card-actions"><button class="btn" onclick="adminSec='students';render()">المشتركين</button><button class="btn" onclick="adminSec='teachers';selectedAdminTeacherId='';render()">المدرسين</button><button class="btn" onclick="adminSec='courses';render()">الكورسات والباقات</button><button class="btn" onclick="adminSec='lessons';render()">الدروس والفيديوهات</button><button class="btn ${pendTcCount?"green":""}" onclick="adminSec='teacherReviews';render()">مراجعات المدرسين${pendTcCount?` (${pendTcCount})`:""}</button><button class="btn" onclick="adminSec='paymentSettings';render()">إعدادات الدفع</button><button class="btn" onclick="adminSec='enrollments';render()">مراجعة طلبات الدفع</button>${isCloudAdmin()?`<button class="btn green" id="seedBtn" onclick="seedCloudNow()">تعبئة محتوى تجريبي</button>`:""}</div></div>`;
 if(adminSec==="homeBuilder")body=renderHomeBuilder();
 if(adminSec==="branding")body=renderBrandingEditor();
 if(adminSec==="menus")body=renderMenusEditor();
@@ -4299,6 +4880,7 @@ if(adminSec==="courses"){
   body=teacherFilterBar(adminTeacherFilter,filteredCourses.length)+renderAdminCoursesPanel(filteredCourses);
 }
 if(adminSec==="lessons")body=lessonManager();
+if(adminSec==="teacherReviews")body=renderTeacherReviewsAdmin();
 if(adminSec==="enrollments")body=((preview||hasPermission("manageEnrollments"))?pendingPanel():"")+renderEnrollmentsPanel();
 if(adminSec==="paymentSettings")body=renderPaymentSettingsAdmin();
 if(adminSec==="results")body=renderAssessmentsPanel("");
@@ -4313,22 +4895,29 @@ if(adminSec==="settings")body=`<div class="panel editor-form"><h2>الإعداد
 <button class="btn red" onclick="localStorage.removeItem('frame_v1');localStorage.removeItem('noor_v1');location.reload()">إعادة ضبط المصنع (محلي)</button></div></div>`;
 return `<div class="wrap"><h1>لوحة تحكم الأدمن</h1><div class="admin"><aside class="side">${secs.filter(s=>preview||!["settings","sessions"].includes(s[0])).map(s=>`<button class="${adminSec===s[0]?"on":""}" onclick="adminSec='${s[0]}';if('${s[0]}'==='teachers')selectedAdminTeacherId='';render()">${s[1]}</button>`).join("")}</aside><div>${body}</div></div></div>`}
 function teacherPanel(){if(!preview&&!isCloudUser())return googleAccount();if(!guard("teacher"))return `<div class="wrap"><div class="panel"><h1>لوحة تحكم المدرس</h1><p>الصفحة دي للمدرسين بس، وكل مدرس يشوف محتواه فقط.</p><button class="btn" onclick="demoLogin('teacher')">دخول مدرس تجريبي</button></div></div>`;
-const me=teacher(session.id)||DB.teachers.find(t=>String(t.userId)===String(session.id))||{id:session.id,name:session.name,subject:"",bio:"",grades:[],tracks:[]},myCourses=DB.courses.filter(c=>c.teacherId==me.id),myIds=myCourses.map(c=>c.id);
-const myEnroll=DB.enrollments.filter(e=>myIds.includes(e.courseId));
-const myStudents=[...new Set(myEnroll.map(e=>e.studentId))].map(student).filter(Boolean);
-const myResults=DB.results.filter(r=>myIds.includes(r.courseId));
-const secs=[["overview","نظرة عامة"],["courses","كورساتي"],["lessons","دروسي"],["students","طلابي"],["results","واجباتي وامتحاناتي"],["points","نقاط طلابي"],["forum","منتدى كورساتي"],["sessions","جلساتي المباشرة"],["profile","ملفي"]];
+const {profile:matchedTeacher,isLinked}=getLoggedInTeacherProfile();
+const me=matchedTeacher||{id:session.id,name:session.name,subject:"",bio:"",grades:[],tracks:[]};
+const myCourses=DB.courses.filter(c=>String(c.teacherId)===String(me.id));
+const myIds=myCourses.map(c=>String(c.id));
+const myEnroll=DB.enrollments.filter(e=>myIds.includes(String(e.courseId)));
+const uniqueStuCount=new Set(myEnroll.map(e=>String(e.studentId))).size;
+const myChanges=(DB.teacherChanges||[]).filter(ch=>String(ch.teacherUid)===String(session.id)||String(ch.teacherId)===String(me.id));
+const pendCount=myChanges.filter(ch=>ch.status==="pending").length;
+const myStudents=[...new Set(myEnroll.map(e=>String(e.studentId)))].map(sid=>student(sid)||{id:sid,name:(myEnroll.find(e=>String(e.studentId)===sid)||{}).studentName||"طالب",grade:"",points:0});
+const secs=[["overview","نظرة عامة"],["courses","كورساتي"],["lessons","دروسي والفيديوهات"],["students","طلابي"],["requests",`طلبات التعديل${pendCount?` (${pendCount})`:""}`],["results","واجباتي وامتحاناتي"],["points","نقاط طلابي"],["forum","منتدى كورساتي"],["sessions","جلساتي المباشرة"],["profile","ملفي"]];
+const unlinkedNotice=(!preview&&!isLinked&&!isCloudAdmin())?`<div class="td-unlinked"><b>تنبيه:</b> حسابك غير مرتبط بملف مدرس بعد. اطلب من الأدمن ربط حسابك من قسم <b>المدرسين ← تعديل البيانات ← حساب الدخول المرتبط</b> لتظهر لك كورساتك وطلابك.</div>`:"";
 let body="";
-if(teacherSec==="overview")body=overviewCards([["كورساتي",myCourses.length],["دروسي",myCourses.reduce((a,c)=>a+(Array.isArray(c.lessons)?c.lessons.length:0),0)],["طلابي",myStudents.length],["اشتراكات",myEnroll.length]])+(preview?`<div class="panel"><h3>تبديل الأدوار للتجربة</h3><button class="btn sm" onclick="switchRole('admin')">ادخل كأدمن</button></div>`:"")+lessonManager(me.id);
-if(teacherSec==="courses")body=crudTable("كورساتي",myCourses,[["العنوان",r=>r.title],["الصف",r=>r.grade],["السعر",r=>r.price+" جنيه"],["الدروس",r=>(r.lessons||[]).length],["الباقة",r=>r.pkg],["النوع",r=>r.mandatory?"إلزامي":"مرن"]],`addCourse('${esc(me.id)}')`,"courses",r=>`<button class="btn sm" onclick="teacherSec='lessons';render()">الدروس</button> `);
-if(teacherSec==="lessons")body=lessonManager(me.id);
-if(teacherSec==="students")body=crudTable("طلابي المشتركين في كورساتي",myStudents,[["الاسم",r=>r.name],["الصف",r=>r.grade],["النقاط",r=>r.points||0]],null,null);
+if(teacherSec==="overview")body=unlinkedNotice+overviewCards([["كورساتي",myCourses.length],["دروسي",myCourses.reduce((a,c)=>a+(Array.isArray(c.lessons)?c.lessons.length:0),0)],["طلابي",uniqueStuCount],["اشتراكات",myEnroll.length],["طلبات معلّقة",pendCount]])+(preview?`<div class="panel"><h3>تبديل الأدوار للتجربة</h3><button class="btn sm" onclick="switchRole('admin')">ادخل كأدمن</button></div>`:"")+renderTeacherCoursesTab(me,myCourses,myEnroll,myChanges);
+if(teacherSec==="courses")body=unlinkedNotice+renderTeacherCoursesTab(me,myCourses,myEnroll,myChanges);
+if(teacherSec==="lessons")body=unlinkedNotice+renderTeacherLessonsTab(me,myCourses,myChanges);
+if(teacherSec==="students")body=unlinkedNotice+renderTeacherStudentsTab(myCourses,myEnroll);
+if(teacherSec==="requests")body=renderTeacherRequestsTab(myChanges);
 if(teacherSec==="results")body=renderAssessmentsPanel(String(me.id));
 if(teacherSec==="points")body=crudTable("نقاط طلابي",[...myStudents].sort((a,b)=>(b.points||0)-(a.points||0)),[["الطالب",r=>r.name],["النقاط",r=>r.points||0]],null,null);
-if(teacherSec==="forum")body=crudTable("منتدى كورساتي",DB.forum.filter(f=>myIds.includes(f.courseId)),[["الكورس",r=>(course(r.courseId)||{}).title],["الكاتب",r=>r.author],["النص",r=>r.text],["الرد",r=>r.reply||"—"]],null,"forum");
-if(teacherSec==="sessions")body=crudTable("جلساتي المباشرة",DB.sessions.filter(s=>myIds.includes(s.courseId)),[["العنوان",r=>r.title],["الكورس",r=>(course(r.courseId)||{}).title],["الموعد",r=>r.when]],`addSession(${esc(JSON.stringify(myIds.map(String)))})`,"sessions");
+if(teacherSec==="forum")body=crudTable("منتدى كورساتي",DB.forum.filter(f=>myIds.includes(String(f.courseId))),[["الكورس",r=>(course(r.courseId)||{}).title],["الكاتب",r=>r.author],["النص",r=>r.text],["الرد",r=>r.reply||"—"]],null,"forum");
+if(teacherSec==="sessions")body=crudTable("جلساتي المباشرة",DB.sessions.filter(s=>myIds.includes(String(s.courseId))),[["العنوان",r=>r.title],["الكورس",r=>(course(r.courseId)||{}).title],["الموعد",r=>r.when]],`addSession(${esc(JSON.stringify(myIds.map(String)))})`,"sessions");
 if(teacherSec==="profile")body=`<div class="panel teacher-editor-panel">${teacherEditor(me)}</div>`;
-return `<div class="wrap"><h1>لوحة تحكم المدرس — ${esc(me.name)}</h1><p class="sub">صلاحياتك مقيدة بكورساتك وطلابك فقط.</p><div class="admin"><aside class="side">${secs.map(s=>`<button class="${teacherSec===s[0]?"on":""}" onclick="teacherSec='${s[0]}';render()">${s[1]}</button>`).join("")}</aside><div>${body}</div></div></div>`}
+return `<div class="wrap"><h1>لوحة تحكم المدرس — ${esc(me.name)}</h1><p class="sub">تابع كورساتك وطلابك، واقترح تعديلات أو دروس وفيديوهات تُنشر بعد موافقة الأدمن.</p><div class="admin"><aside class="side">${secs.map(s=>`<button class="${teacherSec===s[0]?"on":""}" onclick="teacherSec='${s[0]}';render()">${s[1]}</button>`).join("")}</aside><div>${body}</div></div></div>`}
 function footer(){const b=SITE().branding,m=SITE().menus;
 return `<footer><div class="wrap foot-grid"><div><a class="logo" href="#" onclick="go('home');return false">${renderLogoMark(true)}<span class="logo-text">${esc(b.name)}<small>${esc(b.tagline)}</small></span></a><p>${esc(m.footerDesc||"")}</p><p>${esc(m.footerCopyright||"")}</p>${renderPwaInstallBtn("footer")}</div>
 <div><h4>${esc(m.footerPagesTitle||"الصفحات")}</h4>${(m.footerPages||[]).map(l=>`<p>${navLinkHtml(l.label,l.target,l.url)}</p>`).join("")}</div>
@@ -4495,7 +5084,8 @@ render();
 function clearPrivateData(){
   if(window.FRAME_FB?.stopStudentUpdates)window.FRAME_FB.stopStudentUpdates();
   studentLiveActiveFor="";
-  for(const key of ["students","results","assessments","support","join","enrollments","requests"])DB[key]=[];
+  lastTeacherEnrollSync="";
+  for(const key of ["students","results","assessments","support","join","enrollments","requests","teacherChanges"])DB[key]=[];
   paymentSettingsLoaded=false;paymentSettingsState=null;
   closeModal();
 }
